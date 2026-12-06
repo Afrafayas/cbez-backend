@@ -8,6 +8,8 @@ import { LoginDto } from './dto/login.dto';
 import { formatUserModel } from '../shops/shop-profile.helper';
 import { OtpService } from './otp.service';
 
+const ADMIN_ROLES = ['admin', 'super_admin', 'superadmin'];
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -68,25 +70,33 @@ export class AuthService {
       hashedPassword = await bcrypt.hash(dto.password, 10);
     }
 
+    // An admin creating a dealer/shop on behalf of someone else (admin JWT).
+    let isAdminCreate = false;
+
     // If Bearer token is provided, attempt to resolve user directly by ID or phone
     if (authHeader && authHeader.startsWith('Bearer ')) {
+      const tokenStr = authHeader.substring(7).trim();
+      let decoded: any;
       try {
-        const tokenStr = authHeader.substring(7).trim();
-        const decoded: any = this.jwtService.decode(tokenStr);
-        if (decoded?.sub) {
-          const authUser = await this.prisma.user.findUnique({
-            where: { id: decoded.sub },
-            include: { shop: true },
-          });
-          if (authUser) {
-            existingUser = authUser;
-            if (authUser.phone && !dto.phone) {
-              dto.phone = authUser.phone;
-            }
+        decoded = this.jwtService.verify(tokenStr);
+      } catch (err) {
+        throw new UnauthorizedException('Invalid or expired token');
+      }
+      if (decoded?.sub) {
+        const authUser = await this.prisma.user.findUnique({
+          where: { id: decoded.sub },
+          include: { shop: true },
+        });
+        if (authUser && ADMIN_ROLES.includes((authUser.role || '').toLowerCase())) {
+          // Admin token: never treat the admin's own account as the registering user.
+          isAdminCreate = true;
+        } else if (authUser) {
+          // Self-registration (e.g. OTP placeholder user completing signup)
+          existingUser = authUser;
+          if (authUser.phone && !dto.phone) {
+            dto.phone = authUser.phone;
           }
         }
-      } catch (err) {
-        // ignore decode failure
       }
     }
 
@@ -117,6 +127,9 @@ export class AuthService {
         },
         include: { shop: true },
       });
+      if (isAdminCreate && existingUser) {
+        throw new BadRequestException(`This mobile number is already registered as a ${existingUser.role}.`);
+      }
     }
 
     const cleanEmail = dto.email && typeof dto.email === 'string' && dto.email.trim() !== '' ? dto.email.trim().toLowerCase() : null;
@@ -126,6 +139,9 @@ export class AuthService {
         where: { email: cleanEmail },
         include: { shop: true },
       });
+      if (isAdminCreate && existingUser) {
+        throw new BadRequestException('Email is already registered');
+      }
     }
 
     // If existing user has a different role, prevent conflicting registration
