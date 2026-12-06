@@ -1,6 +1,9 @@
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { AuthService } from './auth.service';
+import { RegisterDto } from './dto/register.dto';
 
 jest.mock('../shops/shop-profile.helper', () => ({
   formatUserModel: (user: any) => user,
@@ -103,6 +106,61 @@ describe('AuthService.register', () => {
 
     const expired = `Bearer ${jwtService.sign({ sub: 'u1', role: 'customer' }, { expiresIn: -10 })}`;
     await expect(service.register(sellerDto() as any, null, null, expired)).rejects.toThrow(UnauthorizedException);
+  });
+
+  describe('admin roles cannot be registered', () => {
+    const adminRoles = ['admin', 'super_admin', 'superadmin'];
+
+    it.each(adminRoles)('no token + role %s is rejected', async (role) => {
+      await expect(service.register(sellerDto({ role }) as any, null, null, null)).rejects.toThrow(BadRequestException);
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it.each(['customer', 'seller'])('%s token + role admin is rejected (no self-promotion)', async (tokenRole) => {
+      prisma.user.findUnique.mockResolvedValue({ id: 'u-1', role: tokenRole, phone: '9000000001', shop: null });
+
+      await expect(
+        service.register(sellerDto({ role: 'admin' }) as any, null, null, bearer({ sub: 'u-1', role: tokenRole })),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it.each(adminRoles)('RegisterDto validation rejects role %s', async (role) => {
+      const errors = await validate(plainToInstance(RegisterDto, { phone: '9000000001', role }));
+      expect(errors.map((e) => e.property)).toContain('role');
+    });
+
+    it.each(['customer', 'seller', 'Seller ', undefined])('RegisterDto validation accepts role %p', async (role) => {
+      const errors = await validate(plainToInstance(RegisterDto, { phone: '9000000001', role }));
+      expect(errors.map((e) => e.property)).not.toContain('role');
+    });
+  });
+
+  it('customer registration without a token works as before', async () => {
+    const result = await service.register(
+      { role: 'customer', name: 'Ravi', phone: '9111111111' } as any,
+      null,
+      null,
+      null,
+    );
+
+    expect(prisma.user.create).toHaveBeenCalledTimes(1);
+    const { data } = prisma.user.create.mock.calls[0][0];
+    expect(data).toMatchObject({ role: 'customer', name: 'Ravi', phone: '9111111111' });
+    expect(data.shop).toBeUndefined();
+    expect(result.success).toBe(true);
+  });
+
+  it('seller registration without a token works as before', async () => {
+    const result = await service.register(sellerDto() as any, null, null, null);
+
+    expect(prisma.user.create).toHaveBeenCalledTimes(1);
+    const { data } = prisma.user.create.mock.calls[0][0];
+    expect(data.role).toBe('seller');
+    expect(data.shop.create).toMatchObject({ name: 'New Shop', address: '1 Main Road', phone: '9000000001' });
+    expect(result.success).toBe(true);
   });
 
   it('valid OTP placeholder-user token completes registration as before', async () => {

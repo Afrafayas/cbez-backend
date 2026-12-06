@@ -9,6 +9,7 @@ import { formatUserModel } from '../shops/shop-profile.helper';
 import { OtpService } from './otp.service';
 
 const ADMIN_ROLES = ['admin', 'super_admin', 'superadmin'];
+const REGISTERABLE_ROLES = ['customer', 'seller'];
 
 @Injectable()
 export class AuthService {
@@ -62,7 +63,11 @@ export class AuthService {
   }
 
   async register(dto: RegisterDto, ipAddress?: string | null, userAgent?: string | null, authHeader?: string | null) {
-    const role = dto.role || 'customer';
+    const role = (dto.role || 'customer').toLowerCase().trim();
+    // Defense in depth (RegisterDto also enforces this): never create or promote admins here.
+    if (!REGISTERABLE_ROLES.includes(role)) {
+      throw new BadRequestException('Role must be customer or seller');
+    }
     let existingUser: any = null;
 
     let hashedPassword: string | null = null;

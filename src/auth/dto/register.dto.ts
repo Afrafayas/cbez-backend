@@ -22,7 +22,8 @@ export class RegisterDto {
 
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.toLowerCase().trim() : value))
-  @IsIn(['customer', 'seller', 'admin'], { message: 'Role must be customer, seller, or admin' })
+  // Public registration may only create customers or sellers. Admin accounts are never created here.
+  @IsIn(['customer', 'seller'], { message: 'Role must be customer or seller' })
   role?: string;
 
   // --- Seller Shop Profile Fields ---
