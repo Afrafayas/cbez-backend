@@ -71,6 +71,69 @@ describe('OtpService', () => {
     });
   });
 
+  describe('send response reveals nothing about the account', () => {
+    const SEND_KEYS = ['expiresIn', 'message', 'resendCooldown', 'success'];
+
+    it.each([
+      ['an unregistered number', null, 'customer'],
+      ['a registered customer', userWith({ role: 'customer' }), 'customer'],
+      ['an isNew placeholder', userWith({ role: 'customer', isNew: true }), 'customer'],
+      ['a registered seller', userWith({ role: 'seller', shop: { id: 's-1' } }), 'seller'],
+      ['a seller asked as customer (role mismatch)', userWith({ role: 'seller', shop: { id: 's-1' } }), 'customer'],
+      ['an admin asked as customer (role mismatch)', userWith({ role: 'admin' }), 'customer'],
+    ])('%s → only success, message, expiresIn, resendCooldown', async (_label, existing, role) => {
+      prisma.user.findFirst.mockResolvedValue(existing);
+
+      const res = await makeService().sendOtp('9876543210', role);
+
+      expect(Object.keys(res).sort()).toEqual(SEND_KEYS);
+      expect(res).toMatchObject({ success: true, expiresIn: 300, resendCooldown: 60 });
+    });
+
+    it('role mismatch does not throw at send and does not create a shop for the other role', async () => {
+      prisma.user.findFirst.mockResolvedValue(userWith({ role: 'customer' }));
+
+      await expect(makeService().sendOtp('9876543210', 'seller')).resolves.toMatchObject({ success: true });
+      expect(prisma.shop.create).not.toHaveBeenCalled();
+    });
+
+    it('registered seller without a shop still gets one when the role matches (unchanged)', async () => {
+      prisma.user.findFirst.mockResolvedValue(userWith({ role: 'seller', shop: null }));
+
+      await makeService().sendOtp('9876543210', 'seller');
+      expect(prisma.shop.create).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('verifyOtp checks the role only after the OTP is proven', () => {
+    const future = () => new Date(Date.now() + 60_000);
+
+    it('wrong OTP + wrong role → "Invalid OTP" (the role is not revealed)', async () => {
+      prisma.user.findFirst.mockResolvedValue(userWith({ role: 'seller', token: '111111', tokenExpiry: future() }));
+
+      const error: any = await makeService().verifyOtp('9876543210', '999999', 'customer').catch((e) => e);
+      expect(error.message).toMatch(/Invalid OTP/);
+      expect(error.message).not.toMatch(/registered as|seller/);
+    });
+
+    it('correct OTP + wrong role → role error, OTP kept so the owner can retry with the right role', async () => {
+      prisma.user.findFirst.mockResolvedValue(userWith({ role: 'seller', token: '111111', tokenExpiry: future() }));
+
+      await expect(makeService().verifyOtp('9876543210', '111111', 'customer')).rejects.toThrow(
+        'This mobile number is registered as a seller.',
+      );
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('correct OTP + right role → valid, OTP cleared', async () => {
+      prisma.user.findFirst.mockResolvedValue(userWith({ role: 'seller', token: '111111', tokenExpiry: future() }));
+
+      const res = await makeService().verifyOtp('9876543210', '111111', 'seller');
+      expect(res.isValid).toBe(true);
+      expect(prisma.user.update.mock.calls[0][0].data).toMatchObject({ token: null, tokenExpiry: null });
+    });
+  });
+
   describe('WhatsApp auth token comes from env only', () => {
     it('uses WHATSAPP_AUTH_TOKEN from env for delivery, and never logs it', async () => {
       const logSpies = (['log', 'warn', 'error'] as const).map((m) => jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined));
@@ -119,6 +182,7 @@ describe('OtpService', () => {
       const res = await service.sendOtp('9961624063', 'customer');
 
       expect(res.success).toBe(true);
+      expect(Object.keys(res).sort()).toEqual(['expiresIn', 'message', 'resendCooldown', 'success']);
       expect(fetchMock).not.toHaveBeenCalled();
       expect(prisma.user.update.mock.calls[0][0].data.token).toBe('123456');
     });

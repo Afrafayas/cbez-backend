@@ -98,17 +98,16 @@ export class OtpService {
     }
   }
 
+  /**
+   * Sends an OTP. The response has the same shape for every number (registered or not, any role)
+   * and reveals nothing about the account: all account details (token, user, isNewUser, role)
+   * come only from POST /auth/otp/verify, after the OTP is proven.
+   */
   async sendOtp(phone: string, role = 'customer'): Promise<{
     success: boolean;
     message: string;
-    isExistingUser: boolean;
-    isNewUser: boolean;
-    requiresRegistration: boolean;
-    phone: string;
-    role: string;
-    user?: any;
-    expiresIn?: number;
-    resendCooldown?: number;
+    expiresIn: number;
+    resendCooldown: number;
     devOtp?: string;
   }> {
     if (!phone || !phone.trim()) {
@@ -158,22 +157,17 @@ export class OtpService {
       },
     });
 
-    const isExistingUser = Boolean(existingUser);
-    const isNewUser = !isExistingUser;
-
     const otpCode = isTestNumber ? '123456' : Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
-    // If number exists: match the role provided in the request and in the database
     if (existingUser) {
+      // A role mismatch is NOT reported here (that would reveal the account's role to anyone).
+      // The OTP goes to the number's owner as usual; verifyOtp rejects the wrong role only
+      // after the correct OTP is entered.
       const existingRole = (existingUser.role || 'customer').toLowerCase().trim();
-      if (existingRole !== targetRole) {
-        throw new BadRequestException(
-          `This mobile number is registered as a ${existingUser.role}.`,
-        );
-      }
+      const roleMatches = existingRole === targetRole;
 
-      // Role and mobile number match: update OTP token, expiry
+      // Update OTP token, expiry
       const updateData: any = {
         token: otpCode,
         tokenExpiry: expiresAt,
@@ -203,7 +197,7 @@ export class OtpService {
       });
 
       // If seller exists but doesn't have a shop, create it now!
-      if (targetRole === 'seller' && !existingUser.shop) {
+      if (roleMatches && targetRole === 'seller' && !existingUser.shop) {
         const newShop = await this.prisma.shop.create({
           data: {
             name: 'New Shop',
@@ -315,24 +309,9 @@ export class OtpService {
     this.lastOtpSentTimes.set(digitsOnly, Date.now());
     this.failedOtpAttempts.delete(digitsOnly);
 
-    const requiresReg = Boolean(existingUser.isNew);
-
     return {
       success: true,
       message: sent ? 'OTP sent successfully to your WhatsApp number' : 'OTP generated (WhatsApp delivery in progress)',
-      isExistingUser,
-      isNewUser: requiresReg,
-      requiresRegistration: requiresReg,
-      phone: existingUser.phone || rawClean,
-      role: existingUser.role,
-      user: {
-        id: existingUser.id,
-        name: existingUser.name,
-        phone: existingUser.phone,
-        role: existingUser.role,
-        isNew: existingUser.isNew,
-        ...(existingUser.shop ? { shopId: existingUser.shop.id, shop: existingUser.shop } : {}),
-      },
       expiresIn: 300,
       resendCooldown: 60,
       // The OTP is returned in the response only when explicitly enabled (local development).
@@ -370,16 +349,7 @@ export class OtpService {
       throw new BadRequestException('User with this mobile number does not exist. Please request an OTP first.');
     }
 
-    // 2. Validate role if provided
-    if (role && role.trim()) {
-      const targetRole = role.toLowerCase().trim();
-      const userRole = (user.role || 'customer').toLowerCase().trim();
-      if (userRole !== targetRole) {
-        throw new BadRequestException(`This mobile number is registered as a ${user.role}.`);
-      }
-    }
-
-    // 3. Validate OTP expiry first (strict 5-minute / 300s window)
+    // 2. Validate OTP expiry first (strict 5-minute / 300s window)
     if (!user.tokenExpiry || new Date() > new Date(user.tokenExpiry)) {
       throw new BadRequestException('OTP has expired. Please request a new OTP.');
     }
@@ -403,7 +373,18 @@ export class OtpService {
 
     this.failedOtpAttempts.delete(digitsOnly);
 
-    // 4. Clear token & expiry
+    // 4. Validate role (only now that the OTP is proven, so the role is never revealed to
+    //    someone who does not own the number). The OTP stays valid, so the owner can retry
+    //    with the right role.
+    if (role && role.trim()) {
+      const targetRole = role.toLowerCase().trim();
+      const userRole = (user.role || 'customer').toLowerCase().trim();
+      if (userRole !== targetRole) {
+        throw new BadRequestException(`This mobile number is registered as a ${user.role}.`);
+      }
+    }
+
+    // 5. Clear token & expiry
     user = await this.prisma.user.update({
       where: { id: user.id },
       data: {
