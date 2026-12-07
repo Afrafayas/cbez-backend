@@ -4,6 +4,8 @@ import { ProductsService } from './products.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { VerifiedSellerGuard } from '../auth/verified-seller.guard';
+import { OptionalJwtAuthGuard } from '../auth/optional-jwt-auth.guard';
+import { redactResponseForViewer } from '../shops/shop-visibility';
 
 @Controller('products')
 export class ProductsController {
@@ -15,8 +17,10 @@ export class ProductsController {
     return this.productsService.findMine(req.user.id);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get()
   async findAll(
+    @Request() req: any,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('search') search?: string,
@@ -40,7 +44,7 @@ export class ProductsController {
     @Query('maxBudget') maxBudget?: string,
     @Query('locationSearch') locationSearch?: string,
   ) {
-    return this.productsService.findAll({
+    const result = await this.productsService.findAll({
       page: page ? Number(page) : undefined,
       limit: limit ? Number(limit) : undefined,
       search,
@@ -64,26 +68,31 @@ export class ProductsController {
       maxBudget,
       locationSearch,
     });
+    return redactResponseForViewer(result, req.user);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get('category/:category')
-  async findByCategory(@Param('category') category: string) {
-    return this.productsService.findByCategory(category);
+  async findByCategory(@Request() req: any, @Param('category') category: string) {
+    return redactResponseForViewer(await this.productsService.findByCategory(category), req.user);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get('brand/:brand')
-  async findByBrand(@Param('brand') brand: string) {
-    return this.productsService.findByBrand(brand);
+  async findByBrand(@Request() req: any, @Param('brand') brand: string) {
+    return redactResponseForViewer(await this.productsService.findByBrand(brand), req.user);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get('shop/:shopId')
-  async findByShop(@Param('shopId') shopId: string) {
-    return this.productsService.findByShop(shopId);
+  async findByShop(@Request() req: any, @Param('shopId') shopId: string) {
+    return redactResponseForViewer(await this.productsService.findByShop(shopId), req.user);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get(':id')
-  async findOne(@Param('id') id: string) {
-    return this.productsService.findOne(id);
+  async findOne(@Request() req: any, @Param('id') id: string) {
+    return redactResponseForViewer(await this.productsService.findOne(id), req.user);
   }
 
   @UseGuards(AuthGuard('jwt'), VerifiedSellerGuard)

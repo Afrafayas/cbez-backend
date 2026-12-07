@@ -3,6 +3,8 @@ import { AuthGuard } from '@nestjs/passport';
 import { ShopsService } from './shops.service';
 import { CreateShopDto } from './dto/create-shop.dto';
 import { AdminGuard } from '../auth/admin.guard';
+import { OptionalJwtAuthGuard } from '../auth/optional-jwt-auth.guard';
+import { redactResponseForViewer } from './shop-visibility';
 
 @Controller('shops')
 export class ShopsController {
@@ -26,24 +28,28 @@ export class ShopsController {
     return this.shopsService.findPending();
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get('verified')
-  async findVerified() {
-    return this.shopsService.findVerified();
+  async findVerified(@Request() req: any) {
+    return redactResponseForViewer(await this.shopsService.findVerified(), req.user);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get()
   async findAll(
+    @Request() req: any,
     @Query('city') city?: string,
     @Query('category') category?: string,
     @Query('search') search?: string,
     @Query('status') status?: string,
   ) {
-    return this.shopsService.findAll({ city, category, search, status });
+    return redactResponseForViewer(await this.shopsService.findAll({ city, category, search, status }), req.user);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get(':id')
-  async findOne(@Param('id') id: string) {
-    return this.shopsService.findOne(id);
+  async findOne(@Request() req: any, @Param('id') id: string) {
+    return redactResponseForViewer(await this.shopsService.findOne(id), req.user);
   }
 
   @Get(':id/products')
