@@ -98,6 +98,13 @@ describe('OtpService', () => {
       errorSpy.mockRestore();
     });
 
+    it('the WhatsApp message names MLX Market', async () => {
+      await makeService().sendOtp('9876543210', 'customer');
+      const text = decodeURIComponent(String(fetchMock.mock.calls[0][0]).split('messageText=')[1]);
+      expect(text).toMatch(/^Your MLX Market verification OTP is: \d{6}\./);
+      expect(text).not.toMatch(/MLX DIRECT/i);
+    });
+
     it('the old hard-coded token is gone from the service', () => {
       // Read the service source: no hard-coded fallback value may follow WHATSAPP_AUTH_TOKEN.
       const source = require('fs').readFileSync(require.resolve('./otp.service.ts'), 'utf8');

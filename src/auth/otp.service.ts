@@ -305,7 +305,7 @@ export class OtpService {
       whatsappReceiverId = `91${digitsOnly}`;
     }
 
-    const message = `Your MLX DIRECT verification OTP is: ${otpCode}. Valid for 5 minutes. Please do not share this OTP with anyone.`;
+    const message = `Your MLX Market verification OTP is: ${otpCode}. Valid for 5 minutes. Please do not share this OTP with anyone.`;
     const sent = await this.sendWhatsAppMessage(whatsappReceiverId, message);
 
     if (!sent) {
