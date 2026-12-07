@@ -9,9 +9,12 @@
   Body,
   Query,
   UseGuards,
+  Request,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { AdminGuard } from '../auth/admin.guard';
+import { OptionalJwtAuthGuard } from '../auth/optional-jwt-auth.guard';
+import { redactShopHolderForViewer } from '../shops/shop-visibility';
 import { BannersService } from './banners.service';
 import { CreateBannerDto } from './dto/create-banner.dto';
 import { UpdateBannerDto } from './dto/update-banner.dto';
@@ -23,9 +26,15 @@ export class BannersController {
   constructor(private readonly bannersService: BannersService) {}
 
   // Public endpoint for customer-facing active banners
+  @UseGuards(OptionalJwtAuthGuard)
   @Get('active')
-  async getActiveBanners(@Query('type') type?: string) {
-    return this.bannersService.findActivePublic(type);
+  async getActiveBanners(@Request() req: any, @Query('type') type?: string) {
+    // Shop phone/WhatsApp are for logged-in users only.
+    const result: any = await this.bannersService.findActivePublic(type);
+    return {
+      ...result,
+      data: (result.data || []).map((b: any) => redactShopHolderForViewer(b, req.user)),
+    };
   }
 
   // Admin-only endpoints
