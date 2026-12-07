@@ -96,14 +96,19 @@ export class AuthService {
           // Admin token: never treat the admin's own account as the registering user.
           isAdminCreate = true;
         } else if (authUser) {
-          // Self-registration (e.g. OTP placeholder user completing signup)
+          // Self-registration (e.g. OTP placeholder user completing signup). The token decides
+          // which account is updated; its verified phone cannot be changed here.
           existingUser = authUser;
-          if (authUser.phone && !dto.phone) {
+          if (authUser.phone) {
             dto.phone = authUser.phone;
           }
         }
       }
     }
+
+    // Without a verified token of its own, a request may only create a brand-new account.
+    // It must never update (or take over) an existing account found by phone or email.
+    const mustBeNewAccount = !existingUser;
 
     // Only phone is strictly required for user registration
     if (!dto.phone || !dto.phone.trim()) {
@@ -135,6 +140,9 @@ export class AuthService {
       if (isAdminCreate && existingUser) {
         throw new BadRequestException(`This mobile number is already registered as a ${existingUser.role}.`);
       }
+      if (mustBeNewAccount && existingUser) {
+        throw new BadRequestException('This mobile number is already registered. Please log in with WhatsApp OTP.');
+      }
     }
 
     const cleanEmail = dto.email && typeof dto.email === 'string' && dto.email.trim() !== '' ? dto.email.trim().toLowerCase() : null;
@@ -144,7 +152,7 @@ export class AuthService {
         where: { email: cleanEmail },
         include: { shop: true },
       });
-      if (isAdminCreate && existingUser) {
+      if ((isAdminCreate || mustBeNewAccount) && existingUser) {
         throw new BadRequestException('Email is already registered');
       }
     }

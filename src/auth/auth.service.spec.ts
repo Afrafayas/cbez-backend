@@ -163,6 +163,63 @@ describe('AuthService.register', () => {
     expect(result.success).toBe(true);
   });
 
+  describe('account takeover protection (no token = new accounts only)', () => {
+    const victim = { id: 'victim-1', role: 'customer', phone: '9222222222', email: 'victim@example.com', isNew: false, shop: null };
+
+    it.each([
+      ['an existing account', victim],
+      ['an OTP placeholder account (isNew)', { ...victim, isNew: true }],
+    ])('no token + phone of %s → 400, nothing updated, no token issued', async (_label, existing) => {
+      prisma.user.findFirst.mockImplementation(async ({ where }) => (where.OR ? existing : null));
+
+      const call = service.register(
+        { role: 'customer', name: 'Attacker', phone: '9222222222', password: 'hijacked1' } as any,
+        null,
+        null,
+        null,
+      );
+
+      await expect(call).rejects.toThrow('This mobile number is already registered. Please log in with WhatsApp OTP.');
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.user.create).not.toHaveBeenCalled();
+    });
+
+    it('no token + existing seller phone → 400, shop untouched', async () => {
+      prisma.user.findFirst.mockImplementation(async ({ where }) =>
+        where.OR ? { id: 'seller-1', role: 'seller', phone: '9000000001', shop: { id: 'shop-1' } } : null,
+      );
+
+      await expect(service.register(sellerDto() as any, null, null, null)).rejects.toThrow(BadRequestException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('no token + new phone but existing email → 400', async () => {
+      prisma.user.findFirst.mockImplementation(async ({ where }) => (where.email ? victim : null));
+
+      await expect(
+        service.register({ role: 'customer', name: 'X', phone: '9333333333', email: 'victim@example.com' } as any, null, null, null),
+      ).rejects.toThrow('Email is already registered');
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.user.create).not.toHaveBeenCalled();
+    });
+
+    it("valid token updates only the token's own account, and cannot change its phone", async () => {
+      prisma.user.findUnique.mockResolvedValue({ id: 'otp-user-2', role: 'customer', phone: '9444444444', isNew: true, shop: null });
+
+      await service.register(
+        { role: 'customer', name: 'Me', phone: '9222222222' } as any,
+        null,
+        null,
+        bearer({ sub: 'otp-user-2', role: 'customer' }),
+      );
+
+      expect(prisma.user.findFirst).not.toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ OR: expect.anything() }) }));
+      const { where, data } = prisma.user.update.mock.calls[0][0];
+      expect(where.id).toBe('otp-user-2');
+      expect(data.phone).toBe('9444444444');
+    });
+  });
+
   it('valid OTP placeholder-user token completes registration as before', async () => {
     const placeholder = { id: 'otp-user-1', role: 'customer', phone: '9123456789', isNew: true, name: null, shop: null };
     prisma.user.findUnique.mockResolvedValue(placeholder);
