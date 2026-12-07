@@ -319,7 +319,8 @@ export class OtpService {
       },
       expiresIn: 300,
       resendCooldown: 60,
-      ...(process.env.NODE_ENV !== 'production' ? { devOtp: otpCode } : {}),
+      // The OTP is returned in the response only when explicitly enabled (local development).
+      ...(process.env.EXPOSE_DEV_OTP === 'true' ? { devOtp: otpCode } : {}),
     };
   }
 
