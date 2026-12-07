@@ -107,10 +107,10 @@ export class ProductsController {
     return this.productsService.update(id, req.user.id, dto);
   }
 
+  // The product's shop owner or an admin (ownership is checked in the service).
+  @UseGuards(AuthGuard('jwt'))
   @Delete(':id')
   async remove(@Request() req: any, @Param('id') id: string) {
-    const authHeader = req.headers?.authorization;
-    const userId = req.user?.id || req.user?.sub;
-    return this.productsService.remove(id, userId, authHeader);
+    return this.productsService.remove(id, req.user);
   }
 }

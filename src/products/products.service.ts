@@ -1,5 +1,5 @@
 import { UploadService } from '../upload/upload.service';
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
@@ -641,7 +641,8 @@ export class ProductsService {
     }
 
     const updateData: any = {};
-    if (dto.shopId !== undefined) updateData.shopId = dto.shopId;
+    // Only an admin may move a product to another shop.
+    if (dto.shopId !== undefined && isAdmin) updateData.shopId = dto.shopId;
     if (dto.name !== undefined) updateData.name = dto.name;
     if (dto.brand !== undefined) updateData.brand = dto.brand;
     if (dto.category !== undefined) updateData.category = dto.category;
@@ -685,7 +686,12 @@ export class ProductsService {
     };
   }
 
-  async remove(id: string, sellerUserId?: string, authHeader?: string) {
+  /** requester is the verified req.user (set by AuthGuard('jwt')). Only an admin or the product's shop owner may delete. */
+  async remove(id: string, requester: { id: string; role?: string | null }) {
+    if (!requester?.id) {
+      throw new UnauthorizedException('Authentication required');
+    }
+
     const product = await this.prisma.product.findUnique({
       where: { id },
       include: { shop: true },
@@ -699,40 +705,19 @@ export class ProductsService {
       };
     }
 
-    let effectiveUserId = sellerUserId;
-    let userRole = '';
+    const role = requester.role?.toLowerCase()?.trim();
+    const isAdmin = role === 'admin' || role === 'super_admin' || role === 'superadmin';
+    const isOwner = !!product.shop?.ownerId && product.shop.ownerId === requester.id;
 
-    if (!effectiveUserId && authHeader && authHeader.startsWith('Bearer ')) {
-      try {
-        const token = authHeader.split(' ')[1];
-        const jwt = require('jsonwebtoken');
-        const decoded: any = jwt.decode(token);
-        if (decoded) {
-          effectiveUserId = decoded.sub || decoded.id || decoded.userId;
-          userRole = decoded.role || '';
-        }
-      } catch (e) { }
+    if (!isAdmin && !isOwner) {
+      throw new ForbiddenException('You can only delete products from your own shop');
     }
 
-    if (effectiveUserId) {
-      const callingUser = await this.prisma.user.findUnique({
-        where: { id: effectiveUserId },
-      });
-
-      const role = (callingUser?.role || userRole)?.toLowerCase()?.trim();
-      const isAdmin = role === 'admin' || role === 'super_admin' || role === 'superadmin';
-      const isOwner = product.shop?.ownerId === effectiveUserId;
-
-      if (!isAdmin && !isOwner) {
-        throw new ForbiddenException('You can only delete products from your own shop');
-      }
-
-      await this.activityLogsService.log(
-        effectiveUserId,
-        'DELETE_PRODUCT',
-        `Deleted product "${product.name}"`,
-      ).catch(() => { });
-    }
+    await this.activityLogsService.log(
+      requester.id,
+      'DELETE_PRODUCT',
+      `Deleted product "${product.name}"`,
+    ).catch(() => { });
 
     // 1. Clean up associated wishlists to avoid dangling relations in MongoDB
     await this.prisma.wishlist.deleteMany({
