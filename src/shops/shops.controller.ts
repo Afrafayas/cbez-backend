@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Put, Patch, Delete, Body, Param, Query, UseGuards, Request } from '@nestjs/common';
+import { Controller, Get, Post, Put, Patch, Delete, Body, Param, Query, UseGuards, Request, ForbiddenException } from '@nestjs/common';
+import { isAdminRole } from '../auth/roles';
 import { AuthGuard } from '@nestjs/passport';
 import { ShopsService } from './shops.service';
 import { CreateShopDto } from './dto/create-shop.dto';
@@ -10,9 +11,14 @@ import { redactResponseForViewer } from './shop-visibility';
 export class ShopsController {
   constructor(private readonly shopsService: ShopsService) { }
 
+  // Only a seller (or an admin) has a shop. A customer gets 403 and no shop is created.
   @UseGuards(AuthGuard('jwt'))
   @Post('mine')
   async createOrUpdateMine(@Request() req: any, @Body() dto: CreateShopDto) {
+    const role = String(req.user?.role || '').toLowerCase().trim();
+    if (role !== 'seller' && !isAdminRole(role)) {
+      throw new ForbiddenException('Only seller accounts can create or update a shop');
+    }
     return this.shopsService.createOrUpdateForOwner(req.user.id, dto);
   }
 

@@ -44,6 +44,7 @@ describe('ShopsController access control', () => {
         findUnique: jest.fn(async ({ where }) => (where.id === 'shop-1' ? { ...shopRow, owner: null } : null)),
         findMany: jest.fn(async () => []),
         update: jest.fn(async ({ data }) => ({ ...shopRow, ...data })),
+        create: jest.fn(async ({ data }) => ({ id: 'shop-new', ...data })),
         delete: jest.fn(async () => shopRow),
         count: jest.fn(async () => 1),
       },
@@ -87,7 +88,34 @@ describe('ShopsController access control', () => {
 
   beforeEach(() => {
     prisma.shop.update.mockClear();
+    prisma.shop.create.mockClear();
     prisma.shop.delete.mockClear();
+  });
+
+  describe('POST /shops/mine (seller or admin only)', () => {
+    it('no token → 401', async () => {
+      await request(app.getHttpServer()).post('/shops/mine').send({ name: 'X' }).expect(401);
+    });
+
+    it('customer → 403, no shop created or changed', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/shops/mine')
+        .set('Authorization', tokenFor('cust-1'))
+        .send({ name: 'My Shop', city: 'Kochi' })
+        .expect(403);
+      expect(res.body.message).toBe('Only seller accounts can create or update a shop');
+      expect(prisma.shop.create).not.toHaveBeenCalled();
+      expect(prisma.shop.update).not.toHaveBeenCalled();
+    });
+
+    it.each(['owner-1', 'admin-1'])('%s → allowed', async (userId) => {
+      const res = await request(app.getHttpServer())
+        .post('/shops/mine')
+        .set('Authorization', tokenFor(userId))
+        .send({ name: 'My Shop', city: 'Kochi' });
+      expect(res.status).toBeLessThan(300);
+      expect(prisma.shop.create.mock.calls.length + prisma.shop.update.mock.calls.length).toBe(1);
+    });
   });
 
   const adminOnly: Array<[string, (r: any) => any]> = [
