@@ -5,16 +5,15 @@ import { AuthService } from './auth.service';
 import { OtpService } from './otp.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
+import { jwtModuleOptions } from './jwt-secret';
 
 import { VerifiedSellerGuard } from './verified-seller.guard';
 
 @Module({
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
-    JwtModule.register({
-      secret: process.env.JWT_SECRET || 'cbez_super_secret_jwt_key_2026',
-      signOptions: { expiresIn: '7d' },
-    }),
+    // Secret from env only; the server fails to start if JWT_SECRET is missing.
+    JwtModule.registerAsync(jwtModuleOptions),
   ],
   controllers: [AuthController],
   providers: [AuthService, OtpService, JwtStrategy, VerifiedSellerGuard],
