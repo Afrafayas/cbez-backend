@@ -148,6 +148,8 @@ export class ProductsService {
     minRating?: number | string;
     maxBudget?: number | string;
     locationSearch?: string;
+    /** Match the text search and locationSearch against the shop's street address. Only for logged-in viewers: guests may not see addresses. */
+    includeAddressInSearch?: boolean;
   }) {
     const where: any = {};
 
@@ -254,7 +256,9 @@ export class ProductsService {
             { conditionJson: { contains: term, mode: 'insensitive' } },
             { shop: { is: { name: { contains: term, mode: 'insensitive' } } } },
             { shop: { is: { city: { contains: term, mode: 'insensitive' } } } },
-            { shop: { is: { address: { contains: term, mode: 'insensitive' } } } },
+            ...(query.includeAddressInSearch
+              ? [{ shop: { is: { address: { contains: term, mode: 'insensitive' } } } }]
+              : []),
           ],
         }));
       }
@@ -417,8 +421,8 @@ export class ProductsService {
       const locTerm = query.locationSearch.trim().toLowerCase();
       formattedProducts = formattedProducts.filter((p: any) => {
         const c = (p.shop?.city || '').toLowerCase();
-        const a = (p.shop?.address || '').toLowerCase();
-        return c.includes(locTerm) || a.includes(locTerm);
+        const a = query.includeAddressInSearch ? (p.shop?.address || '').toLowerCase() : '';
+        return c.includes(locTerm) || (a !== '' && a.includes(locTerm));
       });
     }
 

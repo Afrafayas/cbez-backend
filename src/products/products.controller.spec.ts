@@ -146,6 +146,48 @@ describe('ProductsController write access control', () => {
     });
   });
 
+  describe('GET /products search: shop address only for logged-in users', () => {
+    const addressClause = { shop: { is: { address: { contains: 'MG', mode: 'insensitive' } } } };
+    const searchedOrs = () => prisma.product.findMany.mock.calls.at(-1)[0].where.AND[0].OR;
+
+    // One product whose shop is in Kochi, at "12 MG Road".
+    const listedRow = () => ({ ...productRow(), shop: { ...shops['shop-1'], city: 'Kochi', address: '12 MG Road' } });
+
+    beforeEach(() => {
+      prisma.product.findMany.mockReset();
+      prisma.product.findMany.mockImplementation(async () => [listedRow()]);
+    });
+    afterAll(() => prisma.product.findMany.mockImplementation(async () => []));
+
+    it('guest: text search does not match on shop address', async () => {
+      await http().get('/products?search=MG').expect(200);
+      expect(searchedOrs()).not.toContainEqual(addressClause);
+      expect(searchedOrs()).toContainEqual({ shop: { is: { city: { contains: 'MG', mode: 'insensitive' } } } });
+    });
+
+    it('invalid token: treated as guest', async () => {
+      await http().get('/products?search=MG').set(forged).expect(200);
+      expect(searchedOrs()).not.toContainEqual(addressClause);
+    });
+
+    it.each(['cust-1', 'seller-2', 'owner-1', 'admin-1'])('logged-in %s: text search matches shop address', async (u) => {
+      await http().get('/products?search=MG').set(auth(u)).expect(200);
+      expect(searchedOrs()).toContainEqual(addressClause);
+    });
+
+    it('guest: locationSearch matches city but not address', async () => {
+      const byCity = await http().get('/products?locationSearch=kochi').expect(200);
+      expect(byCity.body.data.products).toHaveLength(1);
+      const byAddress = await http().get('/products?locationSearch=mg%20road').expect(200);
+      expect(byAddress.body.data.products).toHaveLength(0);
+    });
+
+    it('logged-in: locationSearch also matches address', async () => {
+      const res = await http().get('/products?locationSearch=mg%20road').set(auth('cust-1')).expect(200);
+      expect(res.body.data.products).toHaveLength(1);
+    });
+  });
+
   describe('POST /products (verified seller or admin)', () => {
     const body = { name: 'Phone', brand: 'B', category: 'Mobiles', description: 'D', price: 10, stock: 1 };
 

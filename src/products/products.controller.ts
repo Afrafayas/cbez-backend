@@ -67,6 +67,7 @@ export class ProductsController {
       minRating: minRating ? Number(minRating) : undefined,
       maxBudget,
       locationSearch,
+      includeAddressInSearch: Boolean(req.user?.id),
     });
     return redactResponseForViewer(result, req.user);
   }
