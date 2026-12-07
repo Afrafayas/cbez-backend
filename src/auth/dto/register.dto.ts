@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsOptional, IsString, MinLength, IsIn, IsNumber } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, IsIn, IsNumber } from 'class-validator';
 import { Transform } from 'class-transformer';
 
 export class RegisterDto {
@@ -7,9 +7,10 @@ export class RegisterDto {
   @IsEmail({}, { message: 'Please provide a valid email address' })
   email?: string;
 
+  // Accepted only so older clients that still send it do not get a 400. It is ignored:
+  // customers and sellers never have a password (they log in with WhatsApp OTP).
   @IsOptional()
   @IsString()
-  @MinLength(6, { message: 'Password must be at least 6 characters' })
   password?: string;
 
   @IsOptional()

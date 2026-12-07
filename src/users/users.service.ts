@@ -3,6 +3,7 @@ import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { formatUserModel, stripPlaceholderEmail } from '../shops/shop-profile.helper';
+import { isAdminRole } from '../auth/roles';
 
 @Injectable()
 export class UsersService {
@@ -95,8 +96,21 @@ export class UsersService {
       isNew: false,
     };
 
-    if (dto.password && dto.password.trim()) {
-      updateData.password = await bcrypt.hash(dto.password, 10);
+    // Only admin accounts may have a password. Customers and sellers log in with WhatsApp OTP,
+    // so a password for them is rejected, and any old one is cleared (also when an admin
+    // account is changed to customer/seller).
+    const wantsPassword = Boolean(dto.password && dto.password.trim());
+    if (isAdminRole(updateData.role ?? existing.role)) {
+      if (wantsPassword) {
+        updateData.password = await bcrypt.hash(dto.password as string, 10);
+      }
+    } else {
+      if (wantsPassword) {
+        throw new BadRequestException('Only admin accounts can have a password. Customers and sellers log in with WhatsApp OTP.');
+      }
+      if (existing.password) {
+        updateData.password = null;
+      }
     }
 
     if (dto.latitude !== undefined) {

@@ -7,8 +7,8 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { formatUserModel } from '../shops/shop-profile.helper';
 import { OtpService } from './otp.service';
+import { ADMIN_ROLES, isAdminRole } from './roles';
 
-const ADMIN_ROLES = ['admin', 'super_admin', 'superadmin'];
 const REGISTERABLE_ROLES = ['customer', 'seller'];
 
 @Injectable()
@@ -70,10 +70,8 @@ export class AuthService {
     }
     let existingUser: any = null;
 
-    let hashedPassword: string | null = null;
-    if (dto.password && dto.password.trim()) {
-      hashedPassword = await bcrypt.hash(dto.password, 10);
-    }
+    // Customers and sellers never have a password (they log in with WhatsApp OTP), and this
+    // endpoint registers only customers and sellers. A password sent by older clients is ignored.
 
     // An admin creating a dealer/shop on behalf of someone else (admin JWT).
     let isAdminCreate = false;
@@ -221,8 +219,9 @@ export class AuthService {
       if (cleanEmail) {
         updateData.email = cleanEmail;
       }
-      if (hashedPassword) {
-        updateData.password = hashedPassword;
+      // Clear any password left from older sign-ups (e.g. the old default "cbez_otp_pass").
+      if (existingUser.password) {
+        updateData.password = null;
       }
       if (dto.phone) {
         updateData.phone = dto.phone.trim();
@@ -257,7 +256,7 @@ export class AuthService {
     } else {
       // Create user if not existing
       const createData: any = {
-        password: hashedPassword,
+        password: null,
         name: dto.name || dto.ownerName || dto.shopName || 'User',
         role: role,
         isNew: false,
@@ -357,23 +356,14 @@ export class AuthService {
       });
     }
 
-    if (!user) {
-      throw new UnauthorizedException('Invalid credentials');
-    }
-
-    if (dto.role) {
-      const targetRole = dto.role.toLowerCase().trim();
-      const userRole = (user.role || 'customer').toLowerCase().trim();
-      if (userRole !== targetRole) {
-        throw new BadRequestException(`This account is registered as a ${user.role}.`);
-      }
-    }
-
-    if (!user.password) {
-      throw new UnauthorizedException('No password set for this account. Please login with WhatsApp OTP.');
-    }
-
-    const isMatch = await bcrypt.compare(dto.password, user.password);
+    // Only admin accounts log in with a password; customers and sellers use WhatsApp OTP.
+    // Every failure (unknown account, non-admin, no password, wrong password) gets the same
+    // error, so the response never reveals whether an account exists or what role it has.
+    // dto.role is accepted for older clients but ignored.
+    const isAdminAccount = Boolean(user && isAdminRole(user.role));
+    const isMatch = isAdminAccount && user.password
+      ? await bcrypt.compare(dto.password, user.password)
+      : false;
     if (!isMatch) {
       throw new UnauthorizedException('Invalid credentials');
     }

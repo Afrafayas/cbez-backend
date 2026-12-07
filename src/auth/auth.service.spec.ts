@@ -1,5 +1,6 @@
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import * as bcrypt from 'bcrypt';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AuthService } from './auth.service';
@@ -220,6 +221,45 @@ describe('AuthService.register', () => {
     });
   });
 
+  describe('no passwords for customers and sellers', () => {
+    it.each([
+      ['customer', { role: 'customer', name: 'Ravi', phone: '9111111111' }],
+      ['seller', sellerDto()],
+    ])('%s registration with a password → account created without one', async (_role, dto) => {
+      await service.register({ ...dto, password: 'cbez_otp_pass' } as any, null, null, null);
+      expect(prisma.user.create.mock.calls[0][0].data.password).toBeNull();
+    });
+
+    it('admin Create Dealer Shop works without a password, and saves none', async () => {
+      prisma.user.findUnique.mockResolvedValue(adminUser);
+
+      const result = await service.register(sellerDto() as any, null, null, bearer({ sub: 'admin-1', role: 'admin' }));
+
+      expect(result.success).toBe(true);
+      const { data } = prisma.user.create.mock.calls[0][0];
+      expect(data).toMatchObject({ role: 'seller', password: null });
+    });
+
+    it('admin Create Dealer Shop with a "Default Password" still saves none', async () => {
+      prisma.user.findUnique.mockResolvedValue(adminUser);
+
+      await service.register({ ...sellerDto(), password: 'Password123!' } as any, null, null, bearer({ sub: 'admin-1', role: 'admin' }));
+      expect(prisma.user.create.mock.calls[0][0].data.password).toBeNull();
+    });
+
+    it('OTP user completing registration: an old password is cleared, a sent one is ignored', async () => {
+      prisma.user.findUnique.mockResolvedValue({ id: 'otp-3', role: 'seller', phone: '9555555555', isNew: true, password: 'old-hash', shop: null });
+
+      await service.register({ ...sellerDto(), password: 'cbez_otp_pass' } as any, null, null, bearer({ sub: 'otp-3', role: 'seller' }));
+      expect(prisma.user.update.mock.calls[0][0].data.password).toBeNull();
+    });
+
+    it('RegisterDto no longer rejects a short or empty password (it is ignored)', async () => {
+      const errors = await validate(plainToInstance(RegisterDto, { phone: '9000000001', password: '' }));
+      expect(errors.map((e) => e.property)).not.toContain('password');
+    });
+  });
+
   it('valid OTP placeholder-user token completes registration as before', async () => {
     const placeholder = { id: 'otp-user-1', role: 'customer', phone: '9123456789', isNew: true, name: null, shop: null };
     prisma.user.findUnique.mockResolvedValue(placeholder);
@@ -238,5 +278,65 @@ describe('AuthService.register', () => {
     expect(data).toMatchObject({ name: 'Asha', role: 'customer', isNew: false, phone: '9123456789' });
     expect(result.success).toBe(true);
     expect(typeof result.data.token).toBe('string');
+  });
+});
+
+describe('AuthService.login (password login is for admins only)', () => {
+  const SECRET_KEY = 'unit-test-secret';
+  let prisma: any;
+  let otpService: any;
+  let service: AuthService;
+  const accounts: Record<string, any> = {};
+
+  beforeAll(async () => {
+    accounts['admin@mlx.com'] = { id: 'admin-1', role: 'admin', email: 'admin@mlx.com', name: 'Admin', password: await bcrypt.hash('Adm1n-pass', 4), shop: null };
+    accounts['cust@example.com'] = { id: 'cust-1', role: 'customer', email: 'cust@example.com', name: 'C', password: await bcrypt.hash('cbez_otp_pass', 4), shop: null };
+    accounts['seller@example.com'] = { id: 'seller-1', role: 'seller', email: 'seller@example.com', name: 'S', password: await bcrypt.hash('cbez_otp_pass', 4), shop: null };
+    accounts['nopass@example.com'] = { id: 'cust-2', role: 'customer', email: 'nopass@example.com', name: 'N', password: null, shop: null };
+  });
+
+  beforeEach(() => {
+    prisma = {
+      user: { findFirst: jest.fn(async ({ where }) => (where.email ? accounts[where.email] ?? null : null)) },
+    };
+    otpService = {
+      sanitizePhone: (phone: string) => ({ rawClean: phone, digitsOnly: phone, phoneVariants: [phone] }),
+      verifyOtp: jest.fn(),
+    };
+    service = new AuthService(prisma, new JwtService({ secret: SECRET_KEY }), { log: jest.fn() } as any, otpService);
+  });
+
+  it('admin with the right password → logged in with a token', async () => {
+    const res = await service.login({ email: 'admin@mlx.com', password: 'Adm1n-pass' } as any);
+    expect(res.success).toBe(true);
+    expect(typeof res.data.token).toBe('string');
+    expect(res.data.user.role).toBe('admin');
+  });
+
+  it.each([
+    ['admin, wrong password', 'admin@mlx.com', 'nope'],
+    ['customer with "cbez_otp_pass"', 'cust@example.com', 'cbez_otp_pass'],
+    ['seller with "cbez_otp_pass"', 'seller@example.com', 'cbez_otp_pass'],
+    ['customer without a password', 'nopass@example.com', 'anything'],
+    ['unknown email', 'nobody@example.com', 'anything'],
+  ])('%s → the same generic "Invalid credentials"', async (_label, email, password) => {
+    const error: any = await service.login({ email, password } as any).catch((e) => e);
+    expect(error).toBeInstanceOf(UnauthorizedException);
+    expect(error.message).toBe('Invalid credentials');
+  });
+
+  it('a role in the request does not reveal the account role', async () => {
+    const error: any = await service.login({ email: 'seller@example.com', password: 'cbez_otp_pass', role: 'customer' } as any).catch((e) => e);
+    expect(error.message).toBe('Invalid credentials');
+  });
+
+  it.each(['customer', 'seller'])('%s OTP login still works', async (role) => {
+    otpService.verifyOtp.mockResolvedValue({ isValid: true, user: { id: `${role}-9`, role, phone: '9000000009', isNew: false, shop: null }, phone: '9000000009' });
+
+    const res = await service.verifyOtpAndLogin('9000000009', '123456', role);
+
+    expect(res.success).toBe(true);
+    expect(typeof res.data.token).toBe('string');
+    expect(res.data.role).toBe(role);
   });
 });
