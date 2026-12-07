@@ -137,26 +137,52 @@ describe('ShopsController access control', () => {
       expect(prisma.shop.update).not.toHaveBeenCalled();
     });
 
-    it('own owner → allowed, but cannot self-verify or reassign the shop', async () => {
+    it('own owner → can edit profile fields', async () => {
       await request(app.getHttpServer())
         .put('/shops/shop-1')
         .set('Authorization', tokenFor('owner-1'))
-        .send({ name: 'Renamed', verified: true, ownerId: 'seller-2' })
+        .send({ name: 'Renamed', city: 'Thrissur', gstNumber: '32ABCDE1234F1Z5', latitude: 10.5, longitude: 76.2 })
         .expect(200);
       const { data } = prisma.shop.update.mock.calls[0][0];
-      expect(data.name).toBe('Renamed');
-      expect(data.verified).toBeUndefined();
-      expect(data.ownerId).toBeUndefined();
+      expect(data).toMatchObject({ name: 'Renamed', city: 'Thrissur', gstNumber: '32ABCDE1234F1Z5', latitude: 10.5, longitude: 76.2 });
     });
 
-    it('admin → allowed (including verified)', async () => {
+    it.each([
+      ['verified', { verified: true }],
+      ['isApproved', { isApproved: true }],
+      ['verificationStatus', { verificationStatus: 'APPROVED' }],
+      ['verificationMessage', { verificationMessage: 'ok' }],
+      ['rating', { rating: 5 }],
+      ['subscriptionPlanId', { subscriptionPlanId: 'plan-gold' }],
+      ['subscriptionExpiresAt', { subscriptionExpiresAt: '2099-01-01' }],
+      ['ownerId', { ownerId: 'seller-2' }],
+      ['id', { id: 'shop-2' }],
+    ])('own owner sending admin-only field %s → 400, nothing saved', async (_field, body) => {
+      await request(app.getHttpServer())
+        .put('/shops/shop-1')
+        .set('Authorization', tokenFor('owner-1'))
+        .send({ name: 'Renamed', ...body })
+        .expect(400);
+      expect(prisma.shop.update).not.toHaveBeenCalled();
+    });
+
+    it('own owner with a wrongly typed field → 400', async () => {
+      await request(app.getHttpServer())
+        .put('/shops/shop-1')
+        .set('Authorization', tokenFor('owner-1'))
+        .send({ latitude: 'not-a-number' })
+        .expect(400);
+      expect(prisma.shop.update).not.toHaveBeenCalled();
+    });
+
+    it('admin → full access (including admin-only fields)', async () => {
       await request(app.getHttpServer())
         .put('/shops/shop-1')
         .set('Authorization', tokenFor('admin-1'))
-        .send({ name: 'Admin Edit', verified: true })
+        .send({ name: 'Admin Edit', verified: true, isApproved: true, rating: 4.5, verificationMessage: 'Checked' })
         .expect(200);
       const { data } = prisma.shop.update.mock.calls[0][0];
-      expect(data).toMatchObject({ name: 'Admin Edit', verified: true });
+      expect(data).toMatchObject({ name: 'Admin Edit', verified: true, isApproved: true, rating: 4.5, verificationMessage: 'Checked' });
     });
   });
 

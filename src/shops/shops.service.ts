@@ -3,6 +3,8 @@ import { Injectable, NotFoundException, BadRequestException, ForbiddenException 
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { CreateShopDto } from './dto/create-shop.dto';
 import { formatShopModel } from './shop-profile.helper';
 
@@ -308,12 +310,20 @@ export class ShopsService {
       throw new ForbiddenException('You can only update your own shop');
     }
 
-    const data: any = { ...dto };
-    if (!isAdmin) {
-      // Owners may edit their profile, but never approve themselves or reassign the shop.
-      delete data.verified;
-      delete data.ownerId;
-      delete data.id;
+    let data: any;
+    if (isAdmin) {
+      data = { ...dto };
+    } else {
+      // Owners may edit only their own profile fields (the same format as POST /shops/mine).
+      // Anything admin-only (verified, isApproved, verificationStatus, verificationMessage,
+      // rating, subscription fields, ownerId, ...) is rejected with 400, not silently applied.
+      const ownerDto = plainToInstance(CreateShopDto, dto ?? {});
+      const errors = await validate(ownerDto, { whitelist: true, forbidNonWhitelisted: true });
+      if (errors.length > 0) {
+        const messages = errors.flatMap((e) => Object.values(e.constraints ?? {}));
+        throw new BadRequestException(messages);
+      }
+      data = { ...ownerDto };
     }
     if (data.profileImage && typeof data.profileImage === 'string' && data.profileImage.startsWith('data:image')) {
       data.profileImage = await this.uploadService.uploadBase64Image(data.profileImage, 'shops');
