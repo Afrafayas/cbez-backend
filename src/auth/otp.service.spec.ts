@@ -134,6 +134,58 @@ describe('OtpService', () => {
     });
   });
 
+  describe('OTP codes never appear in logs', () => {
+    const captureLogs = () =>
+      (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((m) =>
+        jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined),
+      );
+    const allLogged = (spies: jest.SpyInstance[]) => spies.flatMap((s) => s.mock.calls.flat()).map(String).join('\n');
+    const sentCode = () => prisma.user.update.mock.calls[0]?.[0]?.data?.token ?? prisma.user.create.mock.calls[0]?.[0]?.data?.token;
+
+    it.each([
+      ['successful send, API echoes the message', { ok: true, status: 200, body: { success: true, echo: 'MSG' } }],
+      ['API error, body echoes the message', { ok: false, status: 400, body: { success: false, detail: 'MSG' } }],
+    ])('%s → code not logged', async (_label, api) => {
+      fetchMock.mockImplementation(async (url: string) => {
+        const text = decodeURIComponent(String(url).split('messageText=')[1]);
+        const body = JSON.parse(JSON.stringify(api.body).replace('MSG', text));
+        return { ok: api.ok, status: api.status, json: async () => body };
+      });
+      prisma.user.findFirst.mockResolvedValue(userWith());
+      const spies = captureLogs();
+
+      await makeService().sendOtp('9876543210', 'customer');
+
+      const code = sentCode();
+      expect(code).toMatch(/^\d{6}$/);
+      expect(allLogged(spies)).not.toContain(code);
+      expect(allLogged(spies)).not.toContain('test-whatsapp-token');
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it('network failure → code and URL not logged', async () => {
+      fetchMock.mockImplementation(async (url: string) => {
+        throw Object.assign(new TypeError(`fetch failed for ${url}`), { cause: { code: 'ECONNREFUSED' } });
+      });
+      const spies = captureLogs();
+
+      await makeService().sendOtp('9876543210', 'customer');
+
+      const logged = allLogged(spies);
+      expect(logged).not.toContain(sentCode());
+      expect(logged).not.toContain('messageText');
+      expect(logged).toContain('ECONNREFUSED');
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it('new user (create path) → code not logged', async () => {
+      const spies = captureLogs();
+      await makeService().sendOtp('9123400000', 'seller');
+      expect(allLogged(spies)).not.toContain(sentCode());
+      spies.forEach((s) => s.mockRestore());
+    });
+  });
+
   describe('WhatsApp auth token comes from env only', () => {
     it('uses WHATSAPP_AUTH_TOKEN from env for delivery, and never logs it', async () => {
       const logSpies = (['log', 'warn', 'error'] as const).map((m) => jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined));

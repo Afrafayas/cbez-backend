@@ -86,14 +86,17 @@ export class OtpService {
     try {
       const response = await fetch(url);
       const data = await response.json();
-      if (!response.ok || data.success === false) {
-        this.logger.error(`WhatsApp API error for ${formattedReceiver}: ${JSON.stringify(data)}`);
+      // Never log the API response body or the request URL: they can contain the message
+      // text (the OTP) and the auth token.
+      if (!response.ok || data?.success === false) {
+        this.logger.error(`WhatsApp API error for ${formattedReceiver} (HTTP ${response.status})`);
         return false;
       }
-      this.logger.log(`WhatsApp message queued for ${formattedReceiver}: ${JSON.stringify(data)}`);
+      this.logger.log(`WhatsApp message queued for ${formattedReceiver}`);
       return true;
     } catch (err: any) {
-      this.logger.error(`Failed to send WhatsApp message to ${formattedReceiver}: ${err.message}`);
+      const reason = err?.cause?.code || err?.name || 'unknown error';
+      this.logger.error(`Failed to send WhatsApp message to ${formattedReceiver} (${reason})`);
       return false;
     }
   }
@@ -290,7 +293,8 @@ export class OtpService {
     };
     this.otpStore.set(rawClean, otpRecord);
     this.otpStore.set(digitsOnly, otpRecord);
-    this.logger.log(`Generated OTP for ${rawClean}: ${otpCode}`);
+    // The OTP code itself is never logged.
+    this.logger.log(`Generated OTP for ${rawClean}`);
 
     // Deliver OTP via WhatsApp
     // External WhatsApp API requires country code for routing (Indian 10-digit -> prepend 91)
