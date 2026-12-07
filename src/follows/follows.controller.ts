@@ -1,6 +1,7 @@
 import { Controller, Post, Delete, Get, Param, UseGuards, Request } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { FollowsService } from './follows.service';
+import { redactResponseForViewer } from '../shops/shop-visibility';
 
 @Controller('follows')
 export class FollowsController {
@@ -9,7 +10,7 @@ export class FollowsController {
   @UseGuards(AuthGuard('jwt'))
   @Post(':shopId')
   async followShop(@Request() req: any, @Param('shopId') shopId: string) {
-    return this.followsService.followShop(req.user.id, shopId);
+    return redactResponseForViewer(await this.followsService.followShop(req.user.id, shopId), req.user);
   }
 
   @UseGuards(AuthGuard('jwt'))
@@ -21,7 +22,7 @@ export class FollowsController {
   @UseGuards(AuthGuard('jwt'))
   @Get('my-shops')
   async getFollowedShops(@Request() req: any) {
-    return this.followsService.getFollowedShops(req.user.id);
+    return redactResponseForViewer(await this.followsService.getFollowedShops(req.user.id), req.user);
   }
 
   @UseGuards(AuthGuard('jwt'))

@@ -73,7 +73,24 @@ export function redactProductForViewer<T>(product: T, viewer: ShopViewer): T {
   return out;
 }
 
-/** Applies redaction to the `{ data: { product | products | shop | shops } }` service responses. */
+/** For a record that embeds a shop (follow, banner): redacts `record.shop`. */
+export function redactShopHolderForViewer<T>(record: T, viewer: ShopViewer): T {
+  const source = record as any;
+  if (!source || typeof source !== 'object' || !source.shop) return record;
+  return { ...source, shop: redactShopForViewer(source.shop, viewer) };
+}
+
+/** For a record that embeds a product (wishlist item): redacts `record.product` and its shop. */
+export function redactProductHolderForViewer<T>(record: T, viewer: ShopViewer): T {
+  const source = record as any;
+  if (!source || typeof source !== 'object' || !source.product) return record;
+  return { ...source, product: redactProductForViewer(source.product, viewer) };
+}
+
+/**
+ * Applies redaction to service responses shaped `{ data: { ... } }`:
+ * product(s), shop(s), wishlist item(s) (`items`, `wishlist`) and follow(s) (`follows`, `follow`).
+ */
 export function redactResponseForViewer<T>(response: T, viewer: ShopViewer): T {
   const res = response as any;
   if (!res || typeof res !== 'object' || !res.data || typeof res.data !== 'object') return response;
@@ -82,5 +99,9 @@ export function redactResponseForViewer<T>(response: T, viewer: ShopViewer): T {
   if (data.product) data.product = redactProductForViewer(data.product, viewer);
   if (Array.isArray(data.shops)) data.shops = data.shops.map((s: any) => redactShopForViewer(s, viewer));
   if (data.shop) data.shop = redactShopForViewer(data.shop, viewer);
+  if (Array.isArray(data.items)) data.items = data.items.map((i: any) => redactProductHolderForViewer(i, viewer));
+  if (data.wishlist) data.wishlist = redactProductHolderForViewer(data.wishlist, viewer);
+  if (Array.isArray(data.follows)) data.follows = data.follows.map((f: any) => redactShopHolderForViewer(f, viewer));
+  if (data.follow) data.follow = redactShopHolderForViewer(data.follow, viewer);
   return { ...res, data };
 }
