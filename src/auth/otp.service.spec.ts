@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { OtpService } from './otp.service';
 
 // Unit tests for OtpService.sendOtp / verifyOtp. The database and the WhatsApp HTTP call are
@@ -67,6 +68,52 @@ describe('OtpService', () => {
       process.env.EXPOSE_DEV_OTP = 'true';
       const res: any = await makeService().sendOtp('9876543210', 'customer');
       expect(res.devOtp).toMatch(/^\d{6}$/);
+    });
+  });
+
+  describe('WhatsApp auth token comes from env only', () => {
+    it('uses WHATSAPP_AUTH_TOKEN from env for delivery, and never logs it', async () => {
+      const logSpies = (['log', 'warn', 'error'] as const).map((m) => jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined));
+
+      await makeService().sendOtp('9876543210', 'customer');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0][0])).toContain('authToken=test-whatsapp-token');
+      const logged = logSpies.flatMap((s) => s.mock.calls.flat()).map(String).join('\n');
+      expect(logged).not.toContain('test-whatsapp-token');
+      logSpies.forEach((s) => s.mockRestore());
+    });
+
+    it('missing token → 503 on send, nothing written, nothing sent', async () => {
+      delete process.env.WHATSAPP_AUTH_TOKEN;
+      const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const service = makeService();
+
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('WHATSAPP_AUTH_TOKEN is not set'));
+      await expect(service.sendOtp('9876543210', 'customer')).rejects.toMatchObject({ status: 503 });
+      expect(prisma.user.findFirst).not.toHaveBeenCalled();
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it('the old hard-coded token is gone from the service', () => {
+      // Read the service source: no hard-coded fallback value may follow WHATSAPP_AUTH_TOKEN.
+      const source = require('fs').readFileSync(require.resolve('./otp.service.ts'), 'utf8');
+      expect(source).not.toMatch(/WHATSAPP_AUTH_TOKEN\s*\|\|\s*'[0-9a-f]{16,}'/);
+    });
+
+    it('missing token: the fixed test number still works (OTP 123456, no delivery attempted)', async () => {
+      delete process.env.WHATSAPP_AUTH_TOKEN;
+      prisma.user.findFirst.mockResolvedValue(userWith({ phone: '9961624063' }));
+      const service = makeService();
+
+      const res = await service.sendOtp('9961624063', 'customer');
+
+      expect(res.success).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(prisma.user.update.mock.calls[0][0].data.token).toBe('123456');
     });
   });
 });

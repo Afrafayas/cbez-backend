@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface OtpRecord {
@@ -17,9 +17,15 @@ export class OtpService {
 
   private readonly whatsappApiUrl = process.env.WHATSAPP_API_URL || 'https://whatsapp.busytax.in/api/v1';
   private readonly senderId = process.env.WHATSAPP_SENDER_ID || '917025297999';
-  private readonly authToken = process.env.WHATSAPP_AUTH_TOKEN || '1a033b70c1a495905ba920bed7dc4246';
+  // Read from env only. Never log or return this value.
+  private readonly authToken = (process.env.WHATSAPP_AUTH_TOKEN || '').trim();
 
   constructor(private prisma: PrismaService) {
+    if (!this.authToken) {
+      this.logger.error(
+        'WHATSAPP_AUTH_TOKEN is not set: WhatsApp OTP delivery is disabled and POST /auth/otp/send will return 503.',
+      );
+    }
     setInterval(() => {
       const now = Date.now();
       for (const [key, record] of this.otpStore.entries()) {
@@ -68,6 +74,10 @@ export class OtpService {
   async sendWhatsAppMessage(receiverId: string, message: string): Promise<boolean> {
     const rawDigits = (receiverId || '').replace(/\D/g, '');
     if (!rawDigits) return false;
+    if (!this.authToken) {
+      this.logger.error('WhatsApp message not sent: WHATSAPP_AUTH_TOKEN is not set.');
+      return false;
+    }
     let formattedReceiver = rawDigits;
     if (formattedReceiver.length === 10) {
       formattedReceiver = `91${formattedReceiver}`;
@@ -122,6 +132,12 @@ export class OtpService {
     if (!isTestNumber && lastSent && now - lastSent < 60 * 1000) {
       const remainingSec = Math.ceil((60 * 1000 - (now - lastSent)) / 1000);
       throw new BadRequestException(`Please wait ${remainingSec} seconds before requesting another OTP.`);
+    }
+
+    // Without the WhatsApp token no OTP can be delivered: fail clearly before touching the database.
+    // The fixed test number keeps working (its OTP is known, so delivery is not needed).
+    if (!this.authToken && !isTestNumber) {
+      throw new ServiceUnavailableException('OTP service is not configured. Please try again later.');
     }
 
     // 1. Check if user already exists in the database
