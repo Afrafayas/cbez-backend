@@ -2,6 +2,7 @@ import { Controller, Get, Post, Put, Patch, Delete, Body, Param, Query, UseGuard
 import { AuthGuard } from '@nestjs/passport';
 import { ShopsService } from './shops.service';
 import { CreateShopDto } from './dto/create-shop.dto';
+import { AdminGuard } from '../auth/admin.guard';
 
 @Controller('shops')
 export class ShopsController {
@@ -13,11 +14,13 @@ export class ShopsController {
     return this.shopsService.createOrUpdateForOwner(req.user.id, dto);
   }
 
+  @UseGuards(AuthGuard('jwt'), AdminGuard)
   @Get('stats')
   async getStats() {
     return this.shopsService.getStats();
   }
 
+  @UseGuards(AuthGuard('jwt'), AdminGuard)
   @Get('pending')
   async findPending() {
     return this.shopsService.findPending();
@@ -48,6 +51,7 @@ export class ShopsController {
     return this.shopsService.findShopProducts(id);
   }
 
+  @UseGuards(AuthGuard('jwt'), AdminGuard)
   @Patch(':id/verify')
   async toggleVerify(
     @Param('id') id: string,
@@ -57,11 +61,14 @@ export class ShopsController {
     return this.shopsService.toggleVerify(id, verified, body);
   }
 
+  // Admin, or the shop's own owner (ownership is checked in the service).
+  @UseGuards(AuthGuard('jwt'))
   @Put(':id')
-  async update(@Param('id') id: string, @Body() dto: any) {
-    return this.shopsService.update(id, dto);
+  async update(@Request() req: any, @Param('id') id: string, @Body() dto: any) {
+    return this.shopsService.update(id, dto, req.user);
   }
 
+  @UseGuards(AuthGuard('jwt'), AdminGuard)
   @Delete(':id')
   async remove(@Param('id') id: string) {
     return this.shopsService.remove(id);

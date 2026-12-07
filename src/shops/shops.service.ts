@@ -1,5 +1,5 @@
 import { UploadService } from '../upload/upload.service';
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
@@ -296,13 +296,25 @@ export class ShopsService {
     };
   }
 
-  async update(id: string, dto: any) {
+  async update(id: string, dto: any, requester: { id: string; role?: string }) {
     const existing = await this.prisma.shop.findUnique({ where: { id } });
     if (!existing) {
       throw new NotFoundException('Shop not found');
     }
 
+    const isAdmin = requester?.role === 'admin';
+    const isOwner = Boolean(requester?.id && existing.ownerId && String(existing.ownerId) === String(requester.id));
+    if (!isAdmin && !isOwner) {
+      throw new ForbiddenException('You can only update your own shop');
+    }
+
     const data: any = { ...dto };
+    if (!isAdmin) {
+      // Owners may edit their profile, but never approve themselves or reassign the shop.
+      delete data.verified;
+      delete data.ownerId;
+      delete data.id;
+    }
     if (data.profileImage && typeof data.profileImage === 'string' && data.profileImage.startsWith('data:image')) {
       data.profileImage = await this.uploadService.uploadBase64Image(data.profileImage, 'shops');
     }
