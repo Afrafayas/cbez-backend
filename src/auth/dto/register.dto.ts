@@ -1,5 +1,6 @@
-import { IsEmail, IsNotEmpty, IsOptional, IsString, IsIn, IsNumber } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, IsIn, IsNumber, ValidateIf } from 'class-validator';
 import { Transform } from 'class-transformer';
+import { IsValidPhone } from '../validators/is-valid-phone.validator';
 
 export class RegisterDto {
   @IsOptional()
@@ -17,8 +18,12 @@ export class RegisterDto {
   @IsString()
   name?: string;
 
+  // Optional here (a token-authenticated register keeps the account's verified phone);
+  // the service still rejects a missing phone. When a phone is sent it must be valid.
+  @ValidateIf((o) => typeof o.phone !== 'string' || o.phone.trim() !== '')
   @IsOptional()
   @IsString()
+  @IsValidPhone()
   phone?: string;
 
   @IsOptional()
