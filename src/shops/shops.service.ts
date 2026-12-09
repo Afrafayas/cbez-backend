@@ -41,7 +41,22 @@ export class ShopsService {
       where: { ownerId },
     });
 
-    const data: any = { ...dto };
+    const { email, ...shopFields } = dto;
+    const data: any = { ...shopFields };
+
+    // Email belongs to the owner's account (Shop has no email column). Save it before the shop
+    // is read back, so the returned shop's owner.email and profileCompletion include it.
+    if (email) {
+      const taken = await this.prisma.user.findFirst({
+        where: { email, id: { not: ownerId } },
+        select: { id: true },
+      });
+      if (taken) {
+        throw new BadRequestException('This email is already used by another account.');
+      }
+      await this.prisma.user.update({ where: { id: ownerId }, data: { email } });
+    }
+
     if (data.profileImage && typeof data.profileImage === 'string') {
       data.profileImage = await this.uploadService.uploadBase64Image(data.profileImage, 'shops');
     }
