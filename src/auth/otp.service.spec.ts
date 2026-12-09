@@ -1,4 +1,4 @@
-import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { OtpService } from './otp.service';
 
 // Unit tests for OtpService.sendOtp / verifyOtp. The database and the WhatsApp HTTP call are
@@ -124,8 +124,6 @@ describe('OtpService', () => {
       ['a registered customer', userWith({ role: 'customer' }), 'customer'],
       ['an isNew placeholder', userWith({ role: 'customer', isNew: true }), 'customer'],
       ['a registered seller', userWith({ role: 'seller', shop: { id: 's-1' } }), 'seller'],
-      ['a seller asked as customer (role mismatch)', userWith({ role: 'seller', shop: { id: 's-1' } }), 'customer'],
-      ['an admin asked as customer (role mismatch)', userWith({ role: 'admin' }), 'customer'],
     ])('%s → only success, message, expiresIn, resendCooldown', async (_label, existing, role) => {
       prisma.user.findFirst.mockResolvedValue(existing);
 
@@ -134,12 +132,37 @@ describe('OtpService', () => {
       expect(Object.keys(res).sort()).toEqual(SEND_KEYS);
       expect(res).toMatchObject({ success: true, expiresIn: 300, resendCooldown: 60 });
     });
+  });
 
-    it('role mismatch does not throw at send and does not create a shop for the other role', async () => {
-      prisma.user.findFirst.mockResolvedValue(userWith({ role: 'customer' }));
+  describe('role mismatch is rejected at send, before any OTP (client requirement, bug #16)', () => {
+    it.each([
+      ['customer number on Dealer login', 'customer', 'seller', 'This mobile number is registered as a customer.'],
+      ['seller number on Customer login', 'seller', 'customer', 'This mobile number is registered as a seller.'],
+      ['admin number on Customer login (role not revealed)', 'admin', 'customer', 'This mobile number is not registered as a customer.'],
+    ])('%s → 400 with the role message, no OTP stored or sent', async (_label, existingRole, askedRole, message) => {
+      process.env.EXPOSE_DEV_OTP = 'true';
+      prisma.user.findFirst.mockResolvedValue(
+        userWith({ id: 'secret-id', name: 'Secret Name', role: existingRole, shop: existingRole === 'seller' ? { id: 's-1' } : null }),
+      );
 
-      await expect(makeService().sendOtp('9876543210', 'seller')).resolves.toMatchObject({ success: true });
+      const error: any = await makeService().sendOtp('9876543210', askedRole).catch((e) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(error.message).toBe(message);
+      expect(error.message).not.toMatch(/secret-id|Secret Name/);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.user.create).not.toHaveBeenCalled();
       expect(prisma.shop.create).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('a rejected mismatch does not start the resend cooldown', async () => {
+      prisma.user.findFirst.mockResolvedValueOnce(userWith({ role: 'customer' }));
+      const service = makeService();
+      await expect(service.sendOtp('9876543210', 'seller')).rejects.toThrow(BadRequestException);
+
+      prisma.user.findFirst.mockResolvedValueOnce(userWith({ role: 'customer' }));
+      await expect(service.sendOtp('9876543210', 'customer')).resolves.toMatchObject({ success: true });
     });
 
     it('registered seller without a shop still gets one when the role matches (unchanged)', async () => {

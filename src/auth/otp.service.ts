@@ -169,11 +169,20 @@ export class OtpService {
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     if (existingUser) {
-      // A role mismatch is NOT reported here (that would reveal the account's role to anyone).
-      // The OTP goes to the number's owner as usual; verifyOtp rejects the wrong role only
-      // after the correct OTP is entered.
       const existingRole = (existingUser.role || 'customer').toLowerCase().trim();
       const roleMatches = existingRole === targetRole;
+
+      // Client requirement (bug #16): a customer number on Dealer login (or a seller number on
+      // Customer login) is rejected right here, before any OTP is generated, stored or sent.
+      // Only the role is reported (never name or id). Admin numbers are not revealed.
+      // verifyOtp still checks the role again after the OTP.
+      if (!roleMatches) {
+        this.logger.log(`OTP not sent: role mismatch for ${rawClean} (asked ${targetRole})`);
+        if (existingRole === 'customer' || existingRole === 'seller') {
+          throw new BadRequestException(`This mobile number is registered as a ${existingRole}.`);
+        }
+        throw new BadRequestException(`This mobile number is not registered as a ${targetRole}.`);
+      }
 
       // Update OTP token, expiry
       const updateData: any = {
