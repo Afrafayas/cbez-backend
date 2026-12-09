@@ -23,7 +23,7 @@ export class OtpService {
   constructor(private prisma: PrismaService) {
     if (!this.authToken) {
       this.logger.error(
-        'WHATSAPP_AUTH_TOKEN is not set: WhatsApp OTP delivery is disabled and POST /auth/otp/send will return 503.',
+        'WHATSAPP_AUTH_TOKEN is not set: WhatsApp OTP delivery is disabled and POST /auth/otp/send will return 503 (unless EXPOSE_DEV_OTP=true outside production).',
       );
     }
     setInterval(() => {
@@ -136,9 +136,14 @@ export class OtpService {
       throw new BadRequestException(`Please wait ${remainingSec} seconds before requesting another OTP.`);
     }
 
+    // Local testing only: with EXPOSE_DEV_OTP=true the OTP is returned as devOtp and WhatsApp is
+    // never called, so a missing WHATSAPP_AUTH_TOKEN does not matter.
+    // Never in production: with NODE_ENV=production EXPOSE_DEV_OTP is ignored (normal WhatsApp flow).
+    const devOtpMode = process.env.EXPOSE_DEV_OTP === 'true' && process.env.NODE_ENV !== 'production';
+
     // Without the WhatsApp token no OTP can be delivered: fail clearly before touching the database.
     // The fixed test number keeps working (its OTP is known, so delivery is not needed).
-    if (!this.authToken && !isTestNumber) {
+    if (!this.authToken && !isTestNumber && !devOtpMode) {
       throw new ServiceUnavailableException('OTP service is not configured. Please try again later.');
     }
 
@@ -296,6 +301,21 @@ export class OtpService {
     // The OTP code itself is never logged.
     this.logger.log(`Generated OTP for ${rawClean}`);
 
+    this.lastOtpSentTimes.set(digitsOnly, Date.now());
+    this.failedOtpAttempts.delete(digitsOnly);
+
+    if (devOtpMode) {
+      // Local testing: no WhatsApp call; the OTP is returned in the response instead.
+      this.logger.warn(`EXPOSE_DEV_OTP=true: WhatsApp skipped for ${rawClean}, OTP returned as devOtp.`);
+      return {
+        success: true,
+        message: 'OTP generated (dev mode: not sent via WhatsApp)',
+        expiresIn: 300,
+        resendCooldown: 60,
+        devOtp: otpCode,
+      };
+    }
+
     // Deliver OTP via WhatsApp
     // External WhatsApp API requires country code for routing (Indian 10-digit -> prepend 91)
     let whatsappReceiverId = digitsOnly;
@@ -310,16 +330,11 @@ export class OtpService {
       this.logger.warn(`WhatsApp send failed for ${whatsappReceiverId}, OTP stored in DB & memory.`);
     }
 
-    this.lastOtpSentTimes.set(digitsOnly, Date.now());
-    this.failedOtpAttempts.delete(digitsOnly);
-
     return {
       success: true,
       message: sent ? 'OTP sent successfully to your WhatsApp number' : 'OTP generated (WhatsApp delivery in progress)',
       expiresIn: 300,
       resendCooldown: 60,
-      // The OTP is returned in the response only when explicitly enabled (local development).
-      ...(process.env.EXPOSE_DEV_OTP === 'true' ? { devOtp: otpCode } : {}),
     };
   }
 

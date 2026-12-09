@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { OtpService } from './otp.service';
 
 // Unit tests for OtpService.sendOtp / verifyOtp. The database and the WhatsApp HTTP call are
@@ -68,6 +68,51 @@ describe('OtpService', () => {
       process.env.EXPOSE_DEV_OTP = 'true';
       const res: any = await makeService().sendOtp('9876543210', 'customer');
       expect(res.devOtp).toMatch(/^\d{6}$/);
+    });
+
+    it('EXPOSE_DEV_OTP=true → WhatsApp is not called, devOtp matches the stored OTP', async () => {
+      process.env.EXPOSE_DEV_OTP = 'true';
+      const res: any = await makeService().sendOtp('9123456789', 'customer');
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(res.success).toBe(true);
+      expect(res.devOtp).toBe(prisma.user.create.mock.calls[0][0].data.token);
+    });
+
+    it('EXPOSE_DEV_OTP=true + missing WHATSAPP_AUTH_TOKEN → no 503, devOtp returned, WhatsApp not called', async () => {
+      process.env.EXPOSE_DEV_OTP = 'true';
+      delete process.env.WHATSAPP_AUTH_TOKEN;
+      const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      const res: any = await makeService().sendOtp('9876543210', 'seller');
+
+      expect(res.success).toBe(true);
+      expect(res.devOtp).toMatch(/^\d{6}$/);
+      expect(fetchMock).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it('NODE_ENV=production + EXPOSE_DEV_OTP=true → ignored: WhatsApp is called, no devOtp', async () => {
+      process.env.NODE_ENV = 'production';
+      process.env.EXPOSE_DEV_OTP = 'true';
+
+      const res: any = await makeService().sendOtp('9876543210', 'customer');
+
+      expect(res.success).toBe(true);
+      expect(res.devOtp).toBeUndefined();
+      expect(res.message).not.toMatch(/dev mode/i);
+      expect(fetchMock).toHaveBeenCalled();
+    });
+
+    it('NODE_ENV=production + EXPOSE_DEV_OTP=true + missing WHATSAPP_AUTH_TOKEN → 503, no devOtp', async () => {
+      process.env.NODE_ENV = 'production';
+      process.env.EXPOSE_DEV_OTP = 'true';
+      delete process.env.WHATSAPP_AUTH_TOKEN;
+      const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      await expect(makeService().sendOtp('9876543210', 'customer')).rejects.toThrow(ServiceUnavailableException);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
     });
   });
 
