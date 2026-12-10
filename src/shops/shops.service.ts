@@ -7,6 +7,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CreateShopDto } from './dto/create-shop.dto';
 import { formatShopModel } from './shop-profile.helper';
+import { SHOP_ALL_CATEGORIES, applyShopCategoryUpdate, normalizeShopCategory } from './shop-category';
 
 @Injectable()
 export class ShopsService {
@@ -42,7 +43,7 @@ export class ShopsService {
     });
 
     const { email, ...shopFields } = dto;
-    const data: any = { ...shopFields };
+    const data: any = applyShopCategoryUpdate({ ...shopFields });
 
     // Email belongs to the owner's account (Shop has no email column). Save it before the shop
     // is read back, so the returned shop's owner.email and profileCompletion include it.
@@ -127,7 +128,11 @@ export class ShopsService {
     }
 
     if (query?.category) {
-      where.category = query.category;
+      // Shops with "All Categories" sell everything, so they match every category filter.
+      const category = normalizeShopCategory(query.category);
+      if (category) {
+        where.category = category === SHOP_ALL_CATEGORIES ? category : { in: [category, SHOP_ALL_CATEGORIES] };
+      }
     }
 
     if (query?.search) {
@@ -340,6 +345,7 @@ export class ShopsService {
       }
       data = { ...ownerDto };
     }
+    data = applyShopCategoryUpdate(data);
     if (data.profileImage && typeof data.profileImage === 'string' && data.profileImage.startsWith('data:image')) {
       data.profileImage = await this.uploadService.uploadBase64Image(data.profileImage, 'shops');
     }

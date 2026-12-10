@@ -4,6 +4,14 @@ import { UploadService } from '../upload/upload.service';
 import { CreateCategoryDto } from './dto/create-category.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { categorySpecifications } from './category-specifications';
+import { isAllCategoriesName, SHOP_ALL_CATEGORIES } from '../shops/shop-category';
+
+// "All Categories" is the shop value for "sells everything", so no real category may use that name.
+function assertNotReservedCategoryName(name?: string) {
+  if (name !== undefined && isAllCategoriesName(name)) {
+    throw new BadRequestException(`"${name.trim()}" is reserved for shops that sell everything (${SHOP_ALL_CATEGORIES}).`);
+  }
+}
 
 @Injectable()
 export class CategoriesService {
@@ -32,6 +40,7 @@ export class CategoriesService {
   }
 
   async create(dto: CreateCategoryDto) {
+    assertNotReservedCategoryName(dto.name);
     const existing = await this.prisma.category.findUnique({
       where: { name: dto.name },
     });
@@ -118,6 +127,7 @@ export class CategoriesService {
   }
 
   async update(id: string, dto: UpdateCategoryDto) {
+    assertNotReservedCategoryName(dto.name);
     const existing = await this.prisma.category.findUnique({ where: { id } });
     if (!existing) {
       throw new NotFoundException(`Category with ID ${id} not found`);

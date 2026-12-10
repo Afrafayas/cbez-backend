@@ -66,6 +66,20 @@ describe('AuthService.register', () => {
     expect(result.data.user.id).toBe('new-user');
   });
 
+  it('#28: admin can register a shop with "All Categories"; no category still defaults', async () => {
+    prisma.user.findUnique.mockResolvedValue(adminUser);
+    const token = bearer({ sub: 'admin-1', role: 'admin' });
+
+    await service.register(sellerDto({ category: 'All Categories' }) as any, null, null, token);
+    expect(prisma.user.create.mock.calls.at(-1)[0].data.shop.create.category).toBe('All Categories');
+
+    await service.register(sellerDto({ phone: '9000000002', email: 'b@example.com', category: 'all tech products' }) as any, null, null, token);
+    expect(prisma.user.create.mock.calls.at(-1)[0].data.shop.create.category).toBe('All Categories');
+
+    await service.register(sellerDto({ phone: '9000000003', email: 'c@example.com' }) as any, null, null, token);
+    expect(prisma.user.create.mock.calls.at(-1)[0].data.shop.create.category).toBe('Mobiles & Tablets');
+  });
+
   it('admin token + existing phone returns 400 with a clear message', async () => {
     prisma.user.findUnique.mockResolvedValue(adminUser);
     prisma.user.findFirst.mockImplementation(async ({ where }) =>
