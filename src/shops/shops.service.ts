@@ -1,8 +1,10 @@
 import { UploadService } from '../upload/upload.service';
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { CreateShopDto } from './dto/create-shop.dto';
 import { formatShopModel } from './shop-profile.helper';
 
@@ -39,7 +41,22 @@ export class ShopsService {
       where: { ownerId },
     });
 
-    const data: any = { ...dto };
+    const { email, ...shopFields } = dto;
+    const data: any = { ...shopFields };
+
+    // Email belongs to the owner's account (Shop has no email column). Save it before the shop
+    // is read back, so the returned shop's owner.email and profileCompletion include it.
+    if (email) {
+      const taken = await this.prisma.user.findFirst({
+        where: { email, id: { not: ownerId } },
+        select: { id: true },
+      });
+      if (taken) {
+        throw new BadRequestException('This email is already used by another account.');
+      }
+      await this.prisma.user.update({ where: { id: ownerId }, data: { email } });
+    }
+
     if (data.profileImage && typeof data.profileImage === 'string') {
       data.profileImage = await this.uploadService.uploadBase64Image(data.profileImage, 'shops');
     }
@@ -296,13 +313,33 @@ export class ShopsService {
     };
   }
 
-  async update(id: string, dto: any) {
+  async update(id: string, dto: any, requester: { id: string; role?: string }) {
     const existing = await this.prisma.shop.findUnique({ where: { id } });
     if (!existing) {
       throw new NotFoundException('Shop not found');
     }
 
-    const data: any = { ...dto };
+    const isAdmin = requester?.role === 'admin';
+    const isOwner = Boolean(requester?.id && existing.ownerId && String(existing.ownerId) === String(requester.id));
+    if (!isAdmin && !isOwner) {
+      throw new ForbiddenException('You can only update your own shop');
+    }
+
+    let data: any;
+    if (isAdmin) {
+      data = { ...dto };
+    } else {
+      // Owners may edit only their own profile fields (the same format as POST /shops/mine).
+      // Anything admin-only (verified, isApproved, verificationStatus, verificationMessage,
+      // rating, subscription fields, ownerId, ...) is rejected with 400, not silently applied.
+      const ownerDto = plainToInstance(CreateShopDto, dto ?? {});
+      const errors = await validate(ownerDto, { whitelist: true, forbidNonWhitelisted: true });
+      if (errors.length > 0) {
+        const messages = errors.flatMap((e) => Object.values(e.constraints ?? {}));
+        throw new BadRequestException(messages);
+      }
+      data = { ...ownerDto };
+    }
     if (data.profileImage && typeof data.profileImage === 'string' && data.profileImage.startsWith('data:image')) {
       data.profileImage = await this.uploadService.uploadBase64Image(data.profileImage, 'shops');
     }

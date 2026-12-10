@@ -1,6 +1,14 @@
-import { IsNotEmpty, IsOptional, IsString, IsNumber } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, IsNumber, IsEmail } from 'class-validator';
+import { Transform } from 'class-transformer';
 
 export class CreateShopDto {
+  // The shop has no email column: this is saved on the owner's user account (User.email),
+  // which is the email the profile completion counts. Empty means "no change".
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined))
+  @IsEmail({}, { message: 'Please provide a valid email address' })
+  email?: string;
+
   @IsString()
   @IsOptional()
   name?: string;

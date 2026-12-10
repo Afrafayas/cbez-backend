@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { WishlistService } from './wishlist.service';
+import { redactResponseForViewer } from '../shops/shop-visibility';
 
 @Controller('wishlist')
 export class WishlistController {
@@ -20,7 +21,7 @@ export class WishlistController {
     @Request() req: any,
     @Param('productId') productId: string,
   ) {
-    return this.wishlistService.toggleWishlist(req.user.id, productId);
+    return redactResponseForViewer(await this.wishlistService.toggleWishlist(req.user.id, productId), req.user);
   }
 
   @UseGuards(AuthGuard('jwt'))
@@ -29,7 +30,7 @@ export class WishlistController {
     @Request() req: any,
     @Param('productId') productId: string,
   ) {
-    return this.wishlistService.addToWishlist(req.user.id, productId);
+    return redactResponseForViewer(await this.wishlistService.addToWishlist(req.user.id, productId), req.user);
   }
 
   @UseGuards(AuthGuard('jwt'))
@@ -44,7 +45,7 @@ export class WishlistController {
   @UseGuards(AuthGuard('jwt'))
   @Get()
   async getUserWishlist(@Request() req: any) {
-    return this.wishlistService.getUserWishlist(req.user.id);
+    return redactResponseForViewer(await this.wishlistService.getUserWishlist(req.user.id), req.user);
   }
 
   @UseGuards(AuthGuard('jwt'))

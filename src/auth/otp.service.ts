@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface OtpRecord {
@@ -17,9 +17,15 @@ export class OtpService {
 
   private readonly whatsappApiUrl = process.env.WHATSAPP_API_URL || 'https://whatsapp.busytax.in/api/v1';
   private readonly senderId = process.env.WHATSAPP_SENDER_ID || '917025297999';
-  private readonly authToken = process.env.WHATSAPP_AUTH_TOKEN || '1a033b70c1a495905ba920bed7dc4246';
+  // Read from env only. Never log or return this value.
+  private readonly authToken = (process.env.WHATSAPP_AUTH_TOKEN || '').trim();
 
   constructor(private prisma: PrismaService) {
+    if (!this.authToken) {
+      this.logger.error(
+        'WHATSAPP_AUTH_TOKEN is not set: WhatsApp OTP delivery is disabled and POST /auth/otp/send will return 503 (unless EXPOSE_DEV_OTP=true outside production).',
+      );
+    }
     setInterval(() => {
       const now = Date.now();
       for (const [key, record] of this.otpStore.entries()) {
@@ -68,6 +74,10 @@ export class OtpService {
   async sendWhatsAppMessage(receiverId: string, message: string): Promise<boolean> {
     const rawDigits = (receiverId || '').replace(/\D/g, '');
     if (!rawDigits) return false;
+    if (!this.authToken) {
+      this.logger.error('WhatsApp message not sent: WHATSAPP_AUTH_TOKEN is not set.');
+      return false;
+    }
     let formattedReceiver = rawDigits;
     if (formattedReceiver.length === 10) {
       formattedReceiver = `91${formattedReceiver}`;
@@ -76,29 +86,31 @@ export class OtpService {
     try {
       const response = await fetch(url);
       const data = await response.json();
-      if (!response.ok || data.success === false) {
-        this.logger.error(`WhatsApp API error for ${formattedReceiver}: ${JSON.stringify(data)}`);
+      // Never log the API response body or the request URL: they can contain the message
+      // text (the OTP) and the auth token.
+      if (!response.ok || data?.success === false) {
+        this.logger.error(`WhatsApp API error for ${formattedReceiver} (HTTP ${response.status})`);
         return false;
       }
-      this.logger.log(`WhatsApp message queued for ${formattedReceiver}: ${JSON.stringify(data)}`);
+      this.logger.log(`WhatsApp message queued for ${formattedReceiver}`);
       return true;
     } catch (err: any) {
-      this.logger.error(`Failed to send WhatsApp message to ${formattedReceiver}: ${err.message}`);
+      const reason = err?.cause?.code || err?.name || 'unknown error';
+      this.logger.error(`Failed to send WhatsApp message to ${formattedReceiver} (${reason})`);
       return false;
     }
   }
 
+  /**
+   * Sends an OTP. The response has the same shape for every number (registered or not, any role)
+   * and reveals nothing about the account: all account details (token, user, isNewUser, role)
+   * come only from POST /auth/otp/verify, after the OTP is proven.
+   */
   async sendOtp(phone: string, role = 'customer'): Promise<{
     success: boolean;
     message: string;
-    isExistingUser: boolean;
-    isNewUser: boolean;
-    requiresRegistration: boolean;
-    phone: string;
-    role: string;
-    user?: any;
-    expiresIn?: number;
-    resendCooldown?: number;
+    expiresIn: number;
+    resendCooldown: number;
     devOtp?: string;
   }> {
     if (!phone || !phone.trim()) {
@@ -124,6 +136,17 @@ export class OtpService {
       throw new BadRequestException(`Please wait ${remainingSec} seconds before requesting another OTP.`);
     }
 
+    // Local testing only: with EXPOSE_DEV_OTP=true the OTP is returned as devOtp and WhatsApp is
+    // never called, so a missing WHATSAPP_AUTH_TOKEN does not matter.
+    // Never in production: with NODE_ENV=production EXPOSE_DEV_OTP is ignored (normal WhatsApp flow).
+    const devOtpMode = process.env.EXPOSE_DEV_OTP === 'true' && process.env.NODE_ENV !== 'production';
+
+    // Without the WhatsApp token no OTP can be delivered: fail clearly before touching the database.
+    // The fixed test number keeps working (its OTP is known, so delivery is not needed).
+    if (!this.authToken && !isTestNumber && !devOtpMode) {
+      throw new ServiceUnavailableException('OTP service is not configured. Please try again later.');
+    }
+
     // 1. Check if user already exists in the database
     let existingUser = await this.prisma.user.findFirst({
       where: {
@@ -142,22 +165,26 @@ export class OtpService {
       },
     });
 
-    const isExistingUser = Boolean(existingUser);
-    const isNewUser = !isExistingUser;
-
     const otpCode = isTestNumber ? '123456' : Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
-    // If number exists: match the role provided in the request and in the database
     if (existingUser) {
       const existingRole = (existingUser.role || 'customer').toLowerCase().trim();
-      if (existingRole !== targetRole) {
-        throw new BadRequestException(
-          `This mobile number is registered as a ${existingUser.role}.`,
-        );
+      const roleMatches = existingRole === targetRole;
+
+      // Client requirement (bug #16): a customer number on Dealer login (or a seller number on
+      // Customer login) is rejected right here, before any OTP is generated, stored or sent.
+      // Only the role is reported (never name or id). Admin numbers are not revealed.
+      // verifyOtp still checks the role again after the OTP.
+      if (!roleMatches) {
+        this.logger.log(`OTP not sent: role mismatch for ${rawClean} (asked ${targetRole})`);
+        if (existingRole === 'customer' || existingRole === 'seller') {
+          throw new BadRequestException(`This mobile number is registered as a ${existingRole}.`);
+        }
+        throw new BadRequestException(`This mobile number is not registered as a ${targetRole}.`);
       }
 
-      // Role and mobile number match: update OTP token, expiry
+      // Update OTP token, expiry
       const updateData: any = {
         token: otpCode,
         tokenExpiry: expiresAt,
@@ -187,7 +214,7 @@ export class OtpService {
       });
 
       // If seller exists but doesn't have a shop, create it now!
-      if (targetRole === 'seller' && !existingUser.shop) {
+      if (roleMatches && targetRole === 'seller' && !existingUser.shop) {
         const newShop = await this.prisma.shop.create({
           data: {
             name: 'New Shop',
@@ -280,7 +307,23 @@ export class OtpService {
     };
     this.otpStore.set(rawClean, otpRecord);
     this.otpStore.set(digitsOnly, otpRecord);
-    this.logger.log(`Generated OTP for ${rawClean}: ${otpCode}`);
+    // The OTP code itself is never logged.
+    this.logger.log(`Generated OTP for ${rawClean}`);
+
+    this.lastOtpSentTimes.set(digitsOnly, Date.now());
+    this.failedOtpAttempts.delete(digitsOnly);
+
+    if (devOtpMode) {
+      // Local testing: no WhatsApp call; the OTP is returned in the response instead.
+      this.logger.warn(`EXPOSE_DEV_OTP=true: WhatsApp skipped for ${rawClean}, OTP returned as devOtp.`);
+      return {
+        success: true,
+        message: 'OTP generated (dev mode: not sent via WhatsApp)',
+        expiresIn: 300,
+        resendCooldown: 60,
+        devOtp: otpCode,
+      };
+    }
 
     // Deliver OTP via WhatsApp
     // External WhatsApp API requires country code for routing (Indian 10-digit -> prepend 91)
@@ -289,37 +332,18 @@ export class OtpService {
       whatsappReceiverId = `91${digitsOnly}`;
     }
 
-    const message = `Your MLX DIRECT verification OTP is: ${otpCode}. Valid for 5 minutes. Please do not share this OTP with anyone.`;
+    const message = `Your MLX Market verification OTP is: ${otpCode}. Valid for 5 minutes. Please do not share this OTP with anyone.`;
     const sent = await this.sendWhatsAppMessage(whatsappReceiverId, message);
 
     if (!sent) {
       this.logger.warn(`WhatsApp send failed for ${whatsappReceiverId}, OTP stored in DB & memory.`);
     }
 
-    this.lastOtpSentTimes.set(digitsOnly, Date.now());
-    this.failedOtpAttempts.delete(digitsOnly);
-
-    const requiresReg = Boolean(existingUser.isNew);
-
     return {
       success: true,
       message: sent ? 'OTP sent successfully to your WhatsApp number' : 'OTP generated (WhatsApp delivery in progress)',
-      isExistingUser,
-      isNewUser: requiresReg,
-      requiresRegistration: requiresReg,
-      phone: existingUser.phone || rawClean,
-      role: existingUser.role,
-      user: {
-        id: existingUser.id,
-        name: existingUser.name,
-        phone: existingUser.phone,
-        role: existingUser.role,
-        isNew: existingUser.isNew,
-        ...(existingUser.shop ? { shopId: existingUser.shop.id, shop: existingUser.shop } : {}),
-      },
       expiresIn: 300,
       resendCooldown: 60,
-      ...(process.env.NODE_ENV !== 'production' ? { devOtp: otpCode } : {}),
     };
   }
 
@@ -353,16 +377,7 @@ export class OtpService {
       throw new BadRequestException('User with this mobile number does not exist. Please request an OTP first.');
     }
 
-    // 2. Validate role if provided
-    if (role && role.trim()) {
-      const targetRole = role.toLowerCase().trim();
-      const userRole = (user.role || 'customer').toLowerCase().trim();
-      if (userRole !== targetRole) {
-        throw new BadRequestException(`This mobile number is registered as a ${user.role}.`);
-      }
-    }
-
-    // 3. Validate OTP expiry first (strict 5-minute / 300s window)
+    // 2. Validate OTP expiry first (strict 5-minute / 300s window)
     if (!user.tokenExpiry || new Date() > new Date(user.tokenExpiry)) {
       throw new BadRequestException('OTP has expired. Please request a new OTP.');
     }
@@ -386,7 +401,18 @@ export class OtpService {
 
     this.failedOtpAttempts.delete(digitsOnly);
 
-    // 4. Clear token & expiry
+    // 4. Validate role (only now that the OTP is proven, so the role is never revealed to
+    //    someone who does not own the number). The OTP stays valid, so the owner can retry
+    //    with the right role.
+    if (role && role.trim()) {
+      const targetRole = role.toLowerCase().trim();
+      const userRole = (user.role || 'customer').toLowerCase().trim();
+      if (userRole !== targetRole) {
+        throw new BadRequestException(`This mobile number is registered as a ${user.role}.`);
+      }
+    }
+
+    // 5. Clear token & expiry
     user = await this.prisma.user.update({
       where: { id: user.id },
       data: {

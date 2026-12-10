@@ -25,6 +25,7 @@ export class UpdateUserDto {
   @IsString()
   address?: string;
 
+  /** Admin accounts only; rejected for customers and sellers (they log in with WhatsApp OTP). */
   @IsOptional()
   @IsString()
   password?: string;

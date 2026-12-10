@@ -49,4 +49,9 @@ async function bootstrap() {
   await app.listen(port, '0.0.0.0');
   console.log(`🚀 Cbez B2C Backend running on: http://localhost:${port}/api`);
 }
-bootstrap();
+bootstrap().catch((err) => {
+  // Fail fast with a clear message (e.g. "JWT_SECRET is not set"). Only the message is
+  // printed, never env values.
+  console.error(`Server failed to start: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});

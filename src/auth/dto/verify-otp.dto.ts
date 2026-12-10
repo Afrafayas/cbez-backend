@@ -1,9 +1,11 @@
 import { IsNotEmpty, IsString, IsOptional, IsIn } from 'class-validator';
 import { Transform } from 'class-transformer';
+import { IsValidPhone } from '../validators/is-valid-phone.validator';
 
 export class VerifyOtpDto {
   @IsNotEmpty({ message: 'Phone number is required' })
   @IsString()
+  @IsValidPhone()
   phone: string;
 
   @IsNotEmpty({ message: 'OTP code is required' })
