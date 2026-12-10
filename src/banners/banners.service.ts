@@ -4,6 +4,7 @@ import { UploadService } from '../upload/upload.service';
 import { CreateBannerDto } from './dto/create-banner.dto';
 import { UpdateBannerDto } from './dto/update-banner.dto';
 import { BannerFilterDto } from './dto/banner-filter.dto';
+import { validateBannerDataUrl } from './banner-image.validator';
 
 @Injectable()
 export class BannersService {
@@ -39,6 +40,7 @@ export class BannersService {
 
     let bannerImage = dto.image.trim();
     if (bannerImage.startsWith('data:')) {
+      validateBannerDataUrl(bannerImage);
       bannerImage = await this.uploadService.uploadBase64Image(bannerImage, 'banners');
     }
 
@@ -113,8 +115,10 @@ export class BannersService {
     if (dto.title !== undefined) updateData.title = dto.title.trim();
     if (dto.details !== undefined) updateData.details = dto.details ? dto.details.trim() : null;
     if (dto.image !== undefined) {
+      // Only a newly sent image is checked, so old banners with other sizes can still be saved.
       let bannerImage = dto.image.trim();
       if (bannerImage.startsWith('data:')) {
+        validateBannerDataUrl(bannerImage);
         bannerImage = await this.uploadService.uploadBase64Image(bannerImage, 'banners');
       }
       updateData.image = bannerImage;
