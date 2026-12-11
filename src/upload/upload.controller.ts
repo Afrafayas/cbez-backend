@@ -12,6 +12,11 @@ import {
 import { FileInterceptor, FilesInterceptor, AnyFilesInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 import { UploadService } from './upload.service';
+import {
+  isBannerFolder,
+  validateBannerDataUrl,
+  validateBannerImageBuffer,
+} from '../banners/banner-image.validator';
 
 @Controller('upload')
 export class UploadController {
@@ -33,6 +38,10 @@ export class UploadController {
       throw new BadRequestException('No image file was uploaded. Please provide a file in the form-data.');
     }
     const file = files[0];
+    // Banner images must match the hero banner shape (see banner-image.validator.ts).
+    if (isBannerFolder(folder)) {
+      validateBannerImageBuffer(file.buffer, file.mimetype);
+    }
     const data = await this.uploadService.formatFileResponseAsync(file, req, folder || 'general');
 
     return {
@@ -53,6 +62,11 @@ export class UploadController {
     @Body('folder') folder?: string,
     @Body('images') images?: string[],
   ) {
+    if (isBannerFolder(folder)) {
+      if (Array.isArray(images)) images.forEach((img) => validateBannerDataUrl(img));
+      if (image) validateBannerDataUrl(image);
+    }
+
     if (Array.isArray(images) && images.length > 0) {
       const urls = await Promise.all(
         images.map((img) => this.uploadService.uploadBase64Image(img, folder || 'products')),
@@ -90,6 +104,9 @@ export class UploadController {
   ) {
     if (!files || files.length === 0) {
       throw new BadRequestException('No image files were uploaded. Please provide files in the form-data.');
+    }
+    if (isBannerFolder(folder)) {
+      files.forEach((f) => validateBannerImageBuffer(f.buffer, f.mimetype));
     }
     const data = await this.uploadService.formatMultipleFilesResponseAsync(files, req, folder || 'products');
 

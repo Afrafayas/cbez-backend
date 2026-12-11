@@ -8,6 +8,7 @@ import { LoginDto } from './dto/login.dto';
 import { formatUserModel } from '../shops/shop-profile.helper';
 import { OtpService } from './otp.service';
 import { ADMIN_ROLES, isAdminRole } from './roles';
+import { normalizeShopCategory } from '../shops/shop-category';
 
 const REGISTERABLE_ROLES = ['customer', 'seller'];
 
@@ -189,7 +190,7 @@ export class AuthService {
         aadhaarNumber: dto.aadhaarNumber?.trim() || null,
         panNumber: dto.panNumber?.trim() || null,
         profileImage: dto.profileImage?.trim() || null,
-        category: dto.category?.trim() || 'Mobiles & Tablets',
+        category: normalizeShopCategory(dto.category) || 'Mobiles & Tablets',
         latitude: dto.latitude !== undefined && dto.latitude !== null && !isNaN(Number(dto.latitude)) ? Number(dto.latitude) : null,
         longitude: dto.longitude !== undefined && dto.longitude !== null && !isNaN(Number(dto.longitude)) ? Number(dto.longitude) : null,
         gstNumber: dto.gstNumber?.trim() || null,
