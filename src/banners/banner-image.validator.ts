@@ -10,7 +10,7 @@ export const BANNER_IMAGE_RULE = {
   recommendedWidth: 1920,
   recommendedHeight: 800,
   minWidth: 1600,
-  minHeight: 667,
+  minHeight: 666, // 1600 / 2.4 = 666.67, rounded down so 1600 × 666 passes
   ratio: 2.4,
   ratioTolerance: 0.02, // ±2% → about 2.35 to 2.45
   maxBytes: 5 * 1024 * 1024,
@@ -21,7 +21,7 @@ export const BANNER_IMAGE_RULE = {
 export const BANNER_FOLDER = 'banners';
 
 export function bannerSizeMessage(width: number, height: number): string {
-  return `Banner image must be landscape 1920 × 800 px (minimum 1600 × 667, ratio 2.4:1). Your image is ${width} × ${height}.`;
+  return `Banner image must be landscape 1920 × 800 px (minimum 1600 × 666, ratio 2.4:1). Your image is ${width} × ${height}.`;
 }
 
 export const BANNER_TYPE_MESSAGE = 'Banner image must be a JPG, PNG or WebP file.';
