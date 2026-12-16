@@ -53,6 +53,9 @@ describe('banner image rule', () => {
   it('accepts the recommended, minimum and edge-of-tolerance sizes', () => {
     expect(isBannerSizeOk(1920, 800)).toBe(true);
     expect(isBannerSizeOk(1600, 667)).toBe(true);
+    // #33: 1600 / 2.4 = 666.67 – the client's 1600 × 666 (ratio 2.402) must pass; one pixel less is too small.
+    expect(isBannerSizeOk(1600, 666)).toBe(true);
+    expect(isBannerSizeOk(1600, 665)).toBe(false);
     expect(isBannerSizeOk(2400, 1000)).toBe(true);
     // Tolerance is 2.4 ± 2% = 2.352 to 2.448.
     expect(isBannerSizeOk(1920, 785)).toBe(true); // 2.446
@@ -73,12 +76,13 @@ describe('banner image rule', () => {
   it('validateBannerImageBuffer passes PNG and JPEG files of the right size', () => {
     expect(() => validateBannerImageBuffer(png(1920, 800), 'image/png')).not.toThrow();
     expect(() => validateBannerImageBuffer(jpg(1600, 667), 'image/jpeg')).not.toThrow();
+    expect(() => validateBannerImageBuffer(jpg(1600, 666), 'image/jpeg')).not.toThrow();
   });
 
   it('gives the size message with the real width × height', () => {
     expect400(() => validateBannerImageBuffer(jpg(1122, 1402), 'image/jpeg'), bannerSizeMessage(1122, 1402));
     expect(bannerSizeMessage(1122, 1402)).toBe(
-      'Banner image must be landscape 1920 × 800 px (minimum 1600 × 667, ratio 2.4:1). Your image is 1122 × 1402.',
+      'Banner image must be landscape 1920 × 800 px (minimum 1600 × 666, ratio 2.4:1). Your image is 1122 × 1402.',
     );
   });
 
@@ -117,7 +121,8 @@ describe('upload endpoints: banner folder only', () => {
   };
   const controller = new UploadController(uploadService as any);
   const file = (buf: Buffer, mimetype = 'image/png') => ({ buffer: buf, mimetype, size: buf.length, originalname: 'a.png' }) as any;
-  const req = {} as any;
+  // Banner uploads are admin-only (#27); these tests are about the image check.
+  const req = { user: { role: 'admin' } } as any;
 
   beforeEach(() => jest.clearAllMocks());
 
@@ -138,13 +143,13 @@ describe('upload endpoints: banner folder only', () => {
   });
 
   it('base64 and multiple: banner folder is checked', async () => {
-    await expect(controller.uploadBase64(dataUrl(png(800, 800)), 'banners')).rejects.toThrow(BadRequestException);
-    await expect(controller.uploadBase64(undefined as any, 'banners', [dataUrl(png(800, 800))])).rejects.toThrow(
+    await expect(controller.uploadBase64(req, dataUrl(png(800, 800)), 'banners')).rejects.toThrow(BadRequestException);
+    await expect(controller.uploadBase64(req, undefined as any, 'banners', [dataUrl(png(800, 800))])).rejects.toThrow(
       BadRequestException,
     );
     await expect(controller.uploadMultiple([file(png(800, 800))], req, 'banners')).rejects.toThrow(BadRequestException);
     expect(uploadService.uploadBase64Image).not.toHaveBeenCalled();
-    await expect(controller.uploadBase64(dataUrl(png(800, 800)), 'products')).resolves.toMatchObject({ success: true });
+    await expect(controller.uploadBase64(req, dataUrl(png(800, 800)), 'products')).resolves.toMatchObject({ success: true });
   });
 });
 

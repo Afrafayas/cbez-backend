@@ -13,6 +13,23 @@ function assertNotReservedCategoryName(name?: string) {
   }
 }
 
+/** A MongoDB ObjectId (24 hex chars). Prisma throws "Malformed ObjectID" (a 500) for anything else in an id filter. */
+export function isObjectId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-fA-F]{24}$/.test(value);
+}
+
+/** Prisma filter for a category given by id, slug or name (any case). Only filters by id when it is a valid ObjectId. */
+export function categoryLookupWhere(idOrSlugOrName: string) {
+  const value = (idOrSlugOrName || '').trim();
+  return {
+    OR: [
+      ...(isObjectId(value) ? [{ id: value }] : []),
+      { slug: value },
+      { name: { equals: value, mode: 'insensitive' as const } },
+    ],
+  };
+}
+
 @Injectable()
 export class CategoriesService {
   constructor(
@@ -84,9 +101,10 @@ export class CategoriesService {
     };
   }
 
+  /** By id, or by slug/name (e.g. GET /categories/smartphones). */
   async findOne(id: string) {
-    const category = await this.prisma.category.findUnique({
-      where: { id },
+    const category = await this.prisma.category.findFirst({
+      where: categoryLookupWhere(id),
     });
     if (!category) {
       throw new NotFoundException(`Category with ID ${id} not found`);
@@ -101,14 +119,8 @@ export class CategoriesService {
   }
 
   async getCategorySpecifications(idOrSlugOrName: string) {
-    let category = await this.prisma.category.findFirst({
-      where: {
-        OR: [
-          { id: idOrSlugOrName },
-          { slug: idOrSlugOrName },
-          { name: { equals: idOrSlugOrName, mode: 'insensitive' } },
-        ],
-      },
+    const category = await this.prisma.category.findFirst({
+      where: categoryLookupWhere(idOrSlugOrName),
     });
 
     if (!category) {
@@ -128,7 +140,7 @@ export class CategoriesService {
 
   async update(id: string, dto: UpdateCategoryDto) {
     assertNotReservedCategoryName(dto.name);
-    const existing = await this.prisma.category.findUnique({ where: { id } });
+    const existing = isObjectId(id) ? await this.prisma.category.findUnique({ where: { id } }) : null;
     if (!existing) {
       throw new NotFoundException(`Category with ID ${id} not found`);
     }
@@ -156,7 +168,7 @@ export class CategoriesService {
   }
 
   async remove(id: string) {
-    const existing = await this.prisma.category.findUnique({ where: { id } });
+    const existing = isObjectId(id) ? await this.prisma.category.findUnique({ where: { id } }) : null;
     if (!existing) {
       throw new NotFoundException(`Category with ID ${id} not found`);
     }

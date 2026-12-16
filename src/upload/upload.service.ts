@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -13,6 +13,12 @@ export interface UploadedFileResponse {
   mimetype: string;
   size: number;
   provider: 's3' | 'local';
+}
+
+/** A base64 data URL may be any image type except SVG. */
+export function isAllowedBase64ImageType(mimetype: string): boolean {
+  const type = (mimetype || '').toLowerCase();
+  return type.startsWith('image/') && !type.includes('svg');
 }
 
 @Injectable()
@@ -229,7 +235,12 @@ export class UploadService {
       return base64Data;
     }
 
-    const mimetype = matches[1];
+    const mimetype = matches[1].toLowerCase();
+    // Only images, never SVG: anything else (e.g. text/html, image/svg+xml) would be served
+    // from our bucket with that content type and could host scripts or phishing pages.
+    if (!isAllowedBase64ImageType(mimetype)) {
+      throw new BadRequestException(`Invalid image type "${mimetype}". Only image files (no SVG) can be uploaded.`);
+    }
     const buffer = Buffer.from(matches[2], 'base64');
     let ext = mimetype.split('/')[1]?.split('+')[0] || 'jpg';
     if (ext === 'jpeg') ext = 'jpg';
