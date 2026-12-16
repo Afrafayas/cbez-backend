@@ -34,7 +34,7 @@ export const imageFileFilter = (req: any, file: Express.Multer.File, cb: any) =>
     'image/png',
     'image/webp',
     'image/gif',
-    'image/svg+xml',
+    // No SVG: it can carry scripts and would be served as-is from our bucket.
     'image/avif',
   ];
   if (allowedMimes.includes(file.mimetype.toLowerCase())) {
@@ -42,7 +42,7 @@ export const imageFileFilter = (req: any, file: Express.Multer.File, cb: any) =>
   } else {
     cb(
       new BadRequestException(
-        `Invalid file type "${file.mimetype}". Allowed types are: JPEG, PNG, WEBP, GIF, SVG, AVIF`,
+        `Invalid file type "${file.mimetype}". Allowed types are: JPEG, PNG, WEBP, GIF, AVIF`,
       ),
       false,
     );

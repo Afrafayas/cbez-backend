@@ -8,7 +8,10 @@ import {
   BadRequestException,
   Query,
   Body,
+  UseGuards,
+  ForbiddenException,
 } from '@nestjs/common';
+import { AuthGuard } from '@nestjs/passport';
 import { FileInterceptor, FilesInterceptor, AnyFilesInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 import { UploadService } from './upload.service';
@@ -17,8 +20,18 @@ import {
   validateBannerDataUrl,
   validateBannerImageBuffer,
 } from '../banners/banner-image.validator';
+import { isAdminRole } from '../auth/roles';
 
+/** Banner images may only be uploaded by admins (banners themselves are admin-only too). */
+function assertCanUploadToFolder(req: Request, folder?: string): void {
+  if (isBannerFolder(folder) && !isAdminRole((req.user as { role?: string } | undefined)?.role)) {
+    throw new ForbiddenException('Only admins can upload banner images');
+  }
+}
+
+/** Every upload route needs a logged-in user (Bearer JWT): no anonymous uploads to our bucket. */
 @Controller('upload')
+@UseGuards(AuthGuard('jwt'))
 export class UploadController {
   constructor(private readonly uploadService: UploadService) {}
 
@@ -37,6 +50,7 @@ export class UploadController {
     if (!files || files.length === 0) {
       throw new BadRequestException('No image file was uploaded. Please provide a file in the form-data.');
     }
+    assertCanUploadToFolder(req, folder);
     const file = files[0];
     // Banner images must match the hero banner shape (see banner-image.validator.ts).
     if (isBannerFolder(folder)) {
@@ -58,10 +72,12 @@ export class UploadController {
    */
   @Post('base64')
   async uploadBase64(
+    @Req() req: Request,
     @Body('image') image: string,
     @Body('folder') folder?: string,
     @Body('images') images?: string[],
   ) {
+    assertCanUploadToFolder(req, folder);
     if (isBannerFolder(folder)) {
       if (Array.isArray(images)) images.forEach((img) => validateBannerDataUrl(img));
       if (image) validateBannerDataUrl(image);
@@ -105,6 +121,7 @@ export class UploadController {
     if (!files || files.length === 0) {
       throw new BadRequestException('No image files were uploaded. Please provide files in the form-data.');
     }
+    assertCanUploadToFolder(req, folder);
     if (isBannerFolder(folder)) {
       files.forEach((f) => validateBannerImageBuffer(f.buffer, f.mimetype));
     }

@@ -117,7 +117,8 @@ describe('upload endpoints: banner folder only', () => {
   };
   const controller = new UploadController(uploadService as any);
   const file = (buf: Buffer, mimetype = 'image/png') => ({ buffer: buf, mimetype, size: buf.length, originalname: 'a.png' }) as any;
-  const req = {} as any;
+  // Banner uploads are admin-only (#27); these tests are about the image check.
+  const req = { user: { role: 'admin' } } as any;
 
   beforeEach(() => jest.clearAllMocks());
 
@@ -138,13 +139,13 @@ describe('upload endpoints: banner folder only', () => {
   });
 
   it('base64 and multiple: banner folder is checked', async () => {
-    await expect(controller.uploadBase64(dataUrl(png(800, 800)), 'banners')).rejects.toThrow(BadRequestException);
-    await expect(controller.uploadBase64(undefined as any, 'banners', [dataUrl(png(800, 800))])).rejects.toThrow(
+    await expect(controller.uploadBase64(req, dataUrl(png(800, 800)), 'banners')).rejects.toThrow(BadRequestException);
+    await expect(controller.uploadBase64(req, undefined as any, 'banners', [dataUrl(png(800, 800))])).rejects.toThrow(
       BadRequestException,
     );
     await expect(controller.uploadMultiple([file(png(800, 800))], req, 'banners')).rejects.toThrow(BadRequestException);
     expect(uploadService.uploadBase64Image).not.toHaveBeenCalled();
-    await expect(controller.uploadBase64(dataUrl(png(800, 800)), 'products')).resolves.toMatchObject({ success: true });
+    await expect(controller.uploadBase64(req, dataUrl(png(800, 800)), 'products')).resolves.toMatchObject({ success: true });
   });
 });
 
