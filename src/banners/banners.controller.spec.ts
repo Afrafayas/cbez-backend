@@ -57,21 +57,19 @@ describe('GET /banners/active: shop contact by viewer (HTTP)', () => {
 
   const http = () => request(app.getHttpServer());
 
-  it('guest: 200, no phone/WhatsApp, still name and city; banners without a shop unchanged', async () => {
+  it('guest (#36): 200, phone/WhatsApp, name and city included; banners without a shop unchanged', async () => {
     const res = await http().get('/banners/active?type=ads').expect(200);
     expect(bannersService.findActivePublic).toHaveBeenLastCalledWith('ads');
     expect(res.body.count).toBe(2);
     const [withShop, noShop] = res.body.data;
-    expect(withShop.shop).not.toHaveProperty('phone');
-    expect(withShop.shop).not.toHaveProperty('whatsapp');
-    expect(withShop.shop).toMatchObject({ id: 'shop-1', name: 'Shop One', city: 'Kochi' });
+    expect(withShop.shop).toEqual(banners()[0].shop);
     expect(noShop).toEqual(banners()[1]);
   });
 
   it('invalid token: treated as guest (200, not 401)', async () => {
     const forged = new JwtService({ secret: 'wrong' }).sign({ sub: 'admin-1', role: 'admin' });
     const res = await http().get('/banners/active').set('Authorization', `Bearer ${forged}`).expect(200);
-    expect(res.body.data[0].shop).not.toHaveProperty('phone');
+    expect(res.body.data[0].shop).toMatchObject({ phone: '+919000000001', whatsapp: '919000000001' });
   });
 
   it.each(['cust-1', 'owner-1', 'admin-1'])('logged-in %s: phone and WhatsApp included', async (u) => {

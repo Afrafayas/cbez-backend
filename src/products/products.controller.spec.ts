@@ -146,7 +146,7 @@ describe('ProductsController write access control', () => {
     });
   });
 
-  describe('GET /products search: shop address only for logged-in users', () => {
+  describe('GET /products search: shop address matches for everyone (#36)', () => {
     const addressClause = { shop: { is: { address: { contains: 'MG', mode: 'insensitive' } } } };
     const searchedOrs = () => prisma.product.findMany.mock.calls.at(-1)[0].where.AND[0].OR;
 
@@ -159,15 +159,15 @@ describe('ProductsController write access control', () => {
     });
     afterAll(() => prisma.product.findMany.mockImplementation(async () => []));
 
-    it('guest: text search does not match on shop address', async () => {
+    it('guest: text search matches shop address and city', async () => {
       await http().get('/products?search=MG').expect(200);
-      expect(searchedOrs()).not.toContainEqual(addressClause);
+      expect(searchedOrs()).toContainEqual(addressClause);
       expect(searchedOrs()).toContainEqual({ shop: { is: { city: { contains: 'MG', mode: 'insensitive' } } } });
     });
 
-    it('invalid token: treated as guest', async () => {
+    it('invalid token: treated as guest (200), address still matched', async () => {
       await http().get('/products?search=MG').set(forged).expect(200);
-      expect(searchedOrs()).not.toContainEqual(addressClause);
+      expect(searchedOrs()).toContainEqual(addressClause);
     });
 
     it.each(['cust-1', 'seller-2', 'owner-1', 'admin-1'])('logged-in %s: text search matches shop address', async (u) => {
@@ -175,11 +175,11 @@ describe('ProductsController write access control', () => {
       expect(searchedOrs()).toContainEqual(addressClause);
     });
 
-    it('guest: locationSearch matches city but not address', async () => {
+    it('guest: locationSearch matches city and address', async () => {
       const byCity = await http().get('/products?locationSearch=kochi').expect(200);
       expect(byCity.body.data.products).toHaveLength(1);
       const byAddress = await http().get('/products?locationSearch=mg%20road').expect(200);
-      expect(byAddress.body.data.products).toHaveLength(0);
+      expect(byAddress.body.data.products).toHaveLength(1);
     });
 
     it('logged-in: locationSearch also matches address', async () => {
