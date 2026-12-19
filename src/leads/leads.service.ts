@@ -118,19 +118,21 @@ export class LeadsService {
       }
     }
 
-    // Log Activity for WhatsApp / Call only for fresh leads
+    // Log Activity for WhatsApp / Call only for fresh leads.
+    // The shop ID lets the seller's log view match the log to the right shop exactly (bug #38).
+    const shopIdNote = shop?.id ? `, Shop ID: ${shop.id}` : '';
     try {
       if (dto.contactType === 'whatsapp') {
         await this.activityLogsService.log(
           effectiveUserId,
           'WHATSAPP_CLICK',
-          `WhatsApp clicked for product: "${dto.productName}" (Shop: "${shopName}"). Customer: ${dto.customerName} (${dto.customerPhone})`,
+          `WhatsApp clicked for product: "${dto.productName}" (Shop: "${shopName}"${shopIdNote}). Customer: ${dto.customerName} (${dto.customerPhone})`,
         );
       } else {
         await this.activityLogsService.log(
           effectiveUserId,
           'CALL_CLICK',
-          `Call button clicked for product: "${dto.productName}" (Shop: "${shopName}", Phone: ${shopPhone}). Customer: ${dto.customerName} (${dto.customerPhone})`,
+          `Call button clicked for product: "${dto.productName}" (Shop: "${shopName}"${shopIdNote}, Phone: ${shopPhone}). Customer: ${dto.customerName} (${dto.customerPhone})`,
         );
       }
     } catch (logErr) {
@@ -151,30 +153,17 @@ export class LeadsService {
         },
       });
     } else {
-      // Fallback: use first verified shop in DB if present
-      const firstShop = await this.prisma.shop.findFirst({ select: { id: true } });
-      if (firstShop) {
-        lead = await this.prisma.lead.create({
-          data: {
-            shopId: firstShop.id,
-            productId: (dto.productId && /^[0-9a-fA-F]{24}$/.test(dto.productId)) ? dto.productId : undefined,
-            productName: dto.productName || 'Direct Shop Call',
-            customerName: dto.customerName || 'Local Consumer',
-            customerPhone: dto.customerPhone || '',
-            contactType: dto.contactType,
-          },
-        });
-      } else {
-        lead = {
-          id: `lead-${Date.now()}`,
-          shopId: dto.shopId,
-          productName: dto.productName || 'Direct Shop Call',
-          customerName: dto.customerName || 'Local Consumer',
-          customerPhone: dto.customerPhone || '',
-          contactType: dto.contactType,
-          createdAt: new Date(),
-        };
-      }
+      // No valid shop: do not save the lead. It used to be saved under the first shop in the
+      // database, so that seller saw other shops' leads (bug #38). Response shape is unchanged.
+      lead = {
+        id: `lead-${Date.now()}`,
+        shopId: dto.shopId,
+        productName: dto.productName || 'Direct Shop Call',
+        customerName: dto.customerName || 'Local Consumer',
+        customerPhone: dto.customerPhone || '',
+        contactType: dto.contactType,
+        createdAt: new Date(),
+      };
     }
 
     return {
