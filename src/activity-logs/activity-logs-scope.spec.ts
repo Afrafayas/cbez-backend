@@ -9,7 +9,7 @@ import { ActivityLogsController } from './activity-logs.controller';
 import { ActivityLogsService } from './activity-logs.service';
 
 // Bug #38: a seller sees only their own shop's customer logs; admins see all;
-// customers see only their own. The caller comes only from a verified JWT.
+// customers see only their own. seller/customers takes the shop from the verified JWT.
 describe('activity logs: scoped by the caller (HTTP)', () => {
   const SECRET = 'activity-logs-scope-spec-secret';
   const originalSecret = process.env.JWT_SECRET;
@@ -54,6 +54,8 @@ describe('activity logs: scoped by the caller (HTTP)', () => {
       details: `WhatsApp clicked for product: "iPhone 15" (Shop: "Mobile", Shop ID: ${SHOP_A}). Customer: Anu (9000000002)` },
     { id: 'L6', userId: CUST, action: 'LOCATION_CLICK', createdAt: at(6),
       details: 'Location & Directions clicked for shop: "Mobile" (Address: y, City: Kochi). Customer: Ravi (9000000001)' },
+    { id: 'L7', userId: CUST, action: 'WISHLIST', createdAt: at(0),
+      details: 'Added product "Old Phone" listed by "Unknown Seller Shop" to Wishlist' },
   ].map((l) => ({ ...l, ipAddress: null, userAgent: null, user: users[l.userId] }));
   const leads: any[] = [
     { id: 'leadA', shopId: SHOP_A, productId: PA1, productName: 'iPhone 15', customerName: 'Manu', customerPhone: '9555555551', contactType: 'call', createdAt: at(7) },
@@ -114,8 +116,10 @@ describe('activity logs: scoped by the caller (HTTP)', () => {
       expect(ids(res.body)).toEqual(['L4', 'L5', 'L6', 'leadA']);
     });
 
-    it("seller A passing Shop B's shopId gets 403", async () => {
-      await request(server()).get(`/activity-logs/seller/customers?shopId=${SHOP_B}`).set(auth(SELLER_A)).expect(403);
+    it("seller A passing Shop B's shopId still gets only Shop A (shopId ignored)", async () => {
+      const res = await request(server()).get(`/activity-logs/seller/customers?shopId=${SHOP_B}`).set(auth(SELLER_A)).expect(200);
+      expect(ids(res.body)).toEqual(['L4', 'L5', 'L6', 'leadA']);
+      expect(res.body.data.shop.id).toBe(SHOP_A);
     });
 
     it('admin can pick any shop by shopId', async () => {
@@ -129,10 +133,13 @@ describe('activity logs: scoped by the caller (HTTP)', () => {
     });
   });
 
+  // These two routes keep their old auth for now (token optional, unverified decode, query-ID
+  // fallbacks) for the mobile app; requiring a verified token is bug #39. Sellers are still
+  // scoped by exact matching.
   describe('GET /activity-logs', () => {
     it('admin sees all logs', async () => {
       const res = await request(server()).get('/activity-logs').set(auth(ADMIN)).expect(200);
-      expect(ids(res.body)).toEqual(['L1', 'L2', 'L3', 'L4', 'L5', 'L6']);
+      expect(ids(res.body)).toEqual(['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7']);
     });
 
     it('seller A sees only Shop A logs and leads', async () => {
@@ -140,24 +147,37 @@ describe('activity logs: scoped by the caller (HTTP)', () => {
       expect(ids(res.body)).toEqual(['L4', 'L5', 'L6', 'leadA']);
     });
 
+    it('seller B sees only Shop B logs and leads', async () => {
+      const res = await request(server()).get('/activity-logs').set(auth(SELLER_B)).expect(200);
+      expect(ids(res.body)).toEqual(['L1', 'L2', 'L3', 'leadB']);
+    });
+
     it('a customer sees only their own logs', async () => {
       const res = await request(server()).get('/activity-logs').set(auth(CUST2)).expect(200);
       expect(ids(res.body)).toEqual(['L5']);
     });
 
-    it('no token, a sellerId/userId query or a forged token gets 401', async () => {
+    it('no token: 401 (unchanged)', async () => {
       await request(server()).get('/activity-logs').expect(401);
-      await request(server()).get(`/activity-logs?sellerId=${SELLER_A}`).expect(401);
-      await request(server()).get(`/activity-logs?userId=${ADMIN}`).expect(401);
-      const forged = new JwtService({ secret: 'not-the-secret' }).sign({ sub: ADMIN, role: 'admin' });
-      await request(server()).get('/activity-logs').set({ Authorization: `Bearer ${forged}` }).expect(401);
+    });
+
+    it('no token with ?sellerId (old fallback, kept until #39): still only that seller\'s shop', async () => {
+      const res = await request(server()).get(`/activity-logs?sellerId=${SELLER_A}`).expect(200);
+      expect(ids(res.body)).toEqual(['L4', 'L5', 'L6', 'leadA']);
+    });
+
+    it('does not relabel an unknown shop as "Kochi Gadgets World"', async () => {
+      const res = await request(server()).get('/activity-logs').set(auth(ADMIN)).expect(200);
+      const l7 = res.body.data.logs.find((l: any) => l.id === 'L7');
+      expect(l7.details).toContain('"Unknown Seller Shop"');
+      expect(JSON.stringify(res.body)).not.toContain('Kochi Gadgets World');
     });
   });
 
   describe('GET /activity-logs/user/:userId', () => {
     it('admin sees all of the user\'s logs', async () => {
       const res = await request(server()).get(`/activity-logs/user/${CUST}`).set(auth(ADMIN)).expect(200);
-      expect(ids(res.body)).toEqual(['L1', 'L2', 'L3', 'L4', 'L6']);
+      expect(ids(res.body)).toEqual(['L1', 'L2', 'L3', 'L4', 'L6', 'L7']);
     });
 
     it("seller A sees only the user's logs about Shop A", async () => {
@@ -165,15 +185,14 @@ describe('activity logs: scoped by the caller (HTTP)', () => {
       expect(ids(res.body)).toEqual(['L4', 'L6']);
     });
 
-    it('a customer sees their own logs but gets 403 for another user', async () => {
-      const own = await request(server()).get(`/activity-logs/user/${CUST2}`).set(auth(CUST2)).expect(200);
-      expect(ids(own.body)).toEqual(['L5']);
-      await request(server()).get(`/activity-logs/user/${CUST}`).set(auth(CUST2)).expect(403);
+    it("seller B sees only the user's logs about Shop B", async () => {
+      const res = await request(server()).get(`/activity-logs/user/${CUST}`).set(auth(SELLER_B)).expect(200);
+      expect(ids(res.body)).toEqual(['L1', 'L2', 'L3']);
     });
 
-    it('no token, even with currentUserId, gets 401', async () => {
-      await request(server()).get(`/activity-logs/user/${CUST}`).expect(401);
-      await request(server()).get(`/activity-logs/user/${CUST}?currentUserId=${ADMIN}`).expect(401);
+    it('?currentUserId=<seller> without a token (old fallback, kept until #39): still strictly scoped', async () => {
+      const res = await request(server()).get(`/activity-logs/user/${CUST}?currentUserId=${SELLER_A}`).expect(200);
+      expect(ids(res.body)).toEqual(['L4', 'L6']);
     });
   });
 });

@@ -28,7 +28,8 @@ export class LeadsService {
       }
     }
 
-    const shopName = shop?.name || 'Kochi Gadgets World';
+    // Bug #38: no real shop's name for an unknown shop (it used to be "Kochi Gadgets World").
+    const shopName = shop?.name || 'Unknown Shop';
     const shopPhone = shop?.phone || 'N/A';
     const shopIdToSave = shop?.id || (dto.shopId && dto.shopId !== 'unknown' ? dto.shopId : null);
 

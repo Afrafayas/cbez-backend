@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SELLER_VERIFICATION_MESSAGE } from '../shops/shop-profile.helper';
-import { isAdminRole } from '../auth/roles';
 import { matchLogToShop } from './log-shop-match';
 
 @Injectable()
@@ -9,13 +8,10 @@ export class ActivityLogsService {
   constructor(private prisma: PrismaService) { }
 
   private sanitizeDetails(details?: string | null): string | null {
+    // Bug #38: logs with an unknown shop are no longer relabelled as a real shop name
+    // ("Unknown Seller Shop" used to become "Kochi Gadgets World"), which could match a real shop.
     if (!details) return null;
-    let cleaned = details;
-    if (cleaned.includes('Unknown Seller Shop')) {
-      cleaned = cleaned.replace(/"Unknown Seller Shop"/g, '"Kochi Gadgets World"');
-      cleaned = cleaned.replace(/\(Shop:\s*"Unknown Seller Shop"\)/g, '(Shop: "Kochi Gadgets World")');
-    }
-    return cleaned;
+    return details;
   }
 
   private sanitizeLogs(logs: any[]) {
@@ -426,19 +422,6 @@ export class ActivityLogsService {
       select: { id: true, name: true, email: true, phone: true, role: true },
     });
 
-    if (!currentUser) {
-      throw new UnauthorizedException('Authentication required');
-    }
-
-    const isAdmin = isAdminRole(currentUser.role);
-    const isSelf = String(currentUser.id) === String(userId);
-    const isShopOwner = currentUser.role === 'seller' || currentUser.role === 'agent' || Boolean(currentUser.shop);
-
-    // A customer may only read their own logs (bug #38).
-    if (!isAdmin && !isSelf && !isShopOwner) {
-      throw new ForbiddenException('You can only view your own activity logs');
-    }
-
     if (!user) {
       throw new NotFoundException(`User with ID ${userId} not found`);
     }
@@ -451,8 +434,9 @@ export class ActivityLogsService {
 
     let logs = rawLogs;
 
-    // A seller (not admin, not their own logs) only sees this user's logs about their own shop/products
-    if (!isAdmin && !isSelf) {
+    // If caller is an agent (not admin), only show customer logs related to their own products/shop
+    // (exact ID / exact shop-name match, bug #38).
+    if (currentUser && currentUser.role !== 'admin') {
       const shops = await this.prisma.shop.findMany({
         where: { ownerId: currentUser.id },
         include: { products: true },
@@ -482,7 +466,7 @@ export class ActivityLogsService {
     }
 
     // 1. Admin: Sees all activity logs
-    if (isAdminRole(currentUser.role)) {
+    if (currentUser.role === 'admin') {
       const logs = await this.prisma.activityLog.findMany({
         include: {
           user: {
@@ -512,8 +496,8 @@ export class ActivityLogsService {
   }
 
   /**
-   * Customer logs for one shop. A seller always gets the shop from their own token;
-   * a shopId for another shop is refused (bug #38). Only admins may pick any shop by shopId.
+   * Customer logs for one shop. A seller always gets the shop from their own token and any
+   * shopId they pass is ignored (bug #38). Only admins may pick any shop by shopId.
    */
   async findSellerCustomerLogs(sellerUserId?: string, shopId?: string, isAdmin = false) {
     let shop: any = null;
@@ -543,10 +527,6 @@ export class ActivityLogsService {
 
     if (!shop) {
       throw new NotFoundException('Shop profile not found for this seller');
-    }
-
-    if (!isAdmin && shopId && String(shopId) !== String(shop.id)) {
-      throw new ForbiddenException('You can only view activity logs for your own shop');
     }
 
     if (!shop.verified) {

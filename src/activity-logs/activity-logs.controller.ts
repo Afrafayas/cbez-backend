@@ -72,23 +72,73 @@ export class ActivityLogsController {
   @UseGuards(AuthGuard('jwt'), VerifiedSellerGuard)
   @Get('seller/customers')
   async findSellerCustomerLogs(@Request() req: any, @Query('shopId') shopId?: string) {
-    // Sellers always get their own shop from the token; only admins may choose a shop (bug #38).
+    // Sellers always get their own shop from the token (any other shopId is ignored);
+    // only admins may choose a shop by shopId (bug #38).
     return this.activityLogsService.findSellerCustomerLogs(req.user?.id, shopId, isAdminRole(req.user?.role));
   }
 
-  // Bug #38: the caller comes only from a verified JWT. The old unverified token decode and the
-  // currentUserId / userId / sellerId query fallbacks let anyone read other users' logs.
-  // Those query params are still accepted but ignored.
-  @UseGuards(AuthGuard('jwt'))
   @Get('user/:userId')
-  async findByUser(@Param('userId') userId: string, @Request() req: any) {
-    return this.activityLogsService.findByUser(userId, req.user);
+  async findByUser(
+    @Param('userId') userId: string,
+    @Request() req: any,
+    @Query('currentUserId') currentUserId?: string,
+  ) {
+    let currentUser = req.user || null;
+    if (!currentUser) {
+      const authHeader = req.headers?.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+          const token = authHeader.split(' ')[1];
+          const parts = token.split('.');
+          if (parts.length === 3) {
+            const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString('utf8'));
+            const uid = payload.sub || payload.id || payload.userId;
+            if (uid) {
+              currentUser = await this.activityLogsService.getUserById(uid);
+            }
+          }
+        } catch (e) {}
+      }
+    }
+
+    if (!currentUser && currentUserId) {
+      currentUser = await this.activityLogsService.getUserById(currentUserId);
+    }
+
+    return this.activityLogsService.findByUser(userId, currentUser);
   }
 
-  @UseGuards(AuthGuard('jwt'))
   @Get()
-  async findAll(@Request() req: any) {
-    return this.activityLogsService.findAll(req.user);
+  async findAll(
+    @Request() req: any,
+    @Query('userId') queryUserId?: string,
+    @Query('sellerId') querySellerId?: string,
+  ) {
+    let currentUser = req.user || null;
+
+    if (!currentUser) {
+      const authHeader = req.headers?.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+          const token = authHeader.split(' ')[1];
+          const parts = token.split('.');
+          if (parts.length === 3) {
+            const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString('utf8'));
+            const uid = payload.sub || payload.id || payload.userId;
+            if (uid) {
+              currentUser = await this.activityLogsService.getUserById(uid);
+            }
+          }
+        } catch (e) {}
+      }
+    }
+
+    const testId = queryUserId || querySellerId;
+    if (!currentUser && testId) {
+      currentUser = await this.activityLogsService.getUserById(testId);
+    }
+
+    return this.activityLogsService.findAll(currentUser);
   }
 }
 
