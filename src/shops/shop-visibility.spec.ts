@@ -64,12 +64,18 @@ describe('getShopAccessLevel / redactShopForViewer', () => {
     expect(getShopAccessLevel(viewer as any, 'owner-1')).toBe(level);
   });
 
-  it('guest: no contact, no KYC, owner reduced, distance rounded to 1 km', () => {
+  it('guest (#36): contact details and exact distance yes; KYC and owner contact no', () => {
     const out: any = redactShopForViewer(fullShop(), null);
-    for (const k of [...CONTACT, ...PRIVATE]) expect(out).not.toHaveProperty(k);
+    const full: any = fullShop();
+    for (const k of CONTACT) expect(out[k]).toEqual(full[k]);
+    for (const k of PRIVATE) expect(out).not.toHaveProperty(k);
     expect(out.owner).toEqual({ id: 'owner-1', name: 'Owner', role: 'seller' });
-    expect(out.distanceKm).toBe(4);
-    expect(out).toMatchObject({ id: 'shop-1', name: 'Shop One', city: 'Kochi', verified: true });
+    expect(out.distanceKm).toBe(3.6);
+    expect(out).toMatchObject({ id: 'shop-1', ownerId: 'owner-1', name: 'Shop One', city: 'Kochi', verified: true });
+  });
+
+  it('guest and other logged-in user get the same fields', () => {
+    expect(redactShopForViewer(fullShop(), null)).toEqual(redactShopForViewer(fullShop(), { id: 'cust-1', role: 'customer' }));
   });
 
   it('other logged-in user: contact yes, KYC and owner contact no', () => {
@@ -155,22 +161,24 @@ describe('public product & shop GET endpoints (HTTP)', () => {
   ];
 
   describe.each(endpoints)('GET %s', (url, shopsOf) => {
-    it('guest: 200, no contact details, no KYC', async () => {
+    it('guest (#36): 200, contact details yes, no KYC or owner contact', async () => {
       const res = await request(app.getHttpServer()).get(url).expect(200);
       for (const shop of shopsOf(res.body)) {
-        for (const k of [...CONTACT, ...PRIVATE]) expect(shop).not.toHaveProperty(k);
+        expect(shop).toMatchObject({ phone: '+919000000001', whatsapp: '919000000001', address: '12 MG Road', latitude: 9.93, longitude: 76.26 });
+        for (const k of PRIVATE) expect(shop).not.toHaveProperty(k);
         expect(shop.owner).not.toHaveProperty('email');
         expect(shop.owner).not.toHaveProperty('phone');
         expect(shop.name).toBe('Shop One');
       }
     });
 
-    it('invalid token: treated as guest (200, not 401)', async () => {
+    it('invalid token: treated as guest (200, not 401, no KYC)', async () => {
       const forged = new JwtService({ secret: 'wrong' }).sign({ sub: 'admin-1', role: 'admin' });
       const res = await request(app.getHttpServer()).get(url).set('Authorization', `Bearer ${forged}`).expect(200);
       for (const shop of shopsOf(res.body)) {
-        expect(shop).not.toHaveProperty('phone');
-        expect(shop).not.toHaveProperty('aadhaarNumber');
+        expect(shop.phone).toBe('+919000000001');
+        for (const k of PRIVATE) expect(shop).not.toHaveProperty(k);
+        expect(shop.owner).not.toHaveProperty('email');
       }
     });
 
@@ -193,13 +201,18 @@ describe('public product & shop GET endpoints (HTTP)', () => {
     });
   });
 
-  it('guest: product distanceKm rounded to 1 km; logged-in keeps precision', async () => {
+  it('exact distanceKm for guests and logged-in users (#36)', async () => {
     const guest = await request(app.getHttpServer()).get('/products').expect(200);
-    expect(guest.body.data.products[0].distanceKm).toBe(4);
-    expect(guest.body.data.products[0].shop.distanceKm).toBe(4);
+    expect(guest.body.data.products[0].distanceKm).toBe(3.6);
+    expect(guest.body.data.products[0].shop.distanceKm).toBe(3.6);
 
     const cust = await request(app.getHttpServer()).get('/products').set(auth('cust-1')).expect(200);
     expect(cust.body.data.products[0].distanceKm).toBe(3.6);
+  });
+
+  it('product search matches shop address for guests too (#36)', async () => {
+    await request(app.getHttpServer()).get('/products?search=MG').expect(200);
+    expect(productsService.findAll).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'MG', includeAddressInSearch: true }));
   });
 
   it('pagination fields are passed through unchanged', async () => {

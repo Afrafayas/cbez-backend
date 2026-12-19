@@ -1,17 +1,17 @@
 /**
  * Who may see which shop fields in public product/shop responses.
  *
- * - public  (guest):                    no contact details, no KYC; distance rounded to 1 km
- * - contact (any other logged-in user): + phone, WhatsApp, address, coordinates
+ * Shop contact details (phone, WhatsApp, address, coordinates) and distance are public:
+ * guests get them too (#36: the mobile app sends no token; the login check for
+ * Call / WhatsApp / Directions is done in the frontends).
+ *
+ * - public  (guest) and contact (any other logged-in user): no KYC, no owner contact
  * - full    (admin or the shop's owner): everything, including KYC and owner contact
  */
 export type ShopViewer = { id?: string | null; role?: string | null } | null | undefined;
 export type ShopAccessLevel = 'public' | 'contact' | 'full';
 
 const ADMIN_ROLES = ['admin', 'super_admin', 'superadmin'];
-
-// Needed to Call / WhatsApp / get Directions. Logged-in users only.
-export const SHOP_CONTACT_FIELDS = ['phone', 'whatsapp', 'address', 'latitude', 'longitude', 'lat', 'lng'] as const;
 
 // KYC and other private business data. Admin and the shop's own owner only.
 // (profileCompletion lists which KYC fields are missing; subscription* is the shop's billing state.)
@@ -35,9 +35,6 @@ export function getShopAccessLevel(viewer: ShopViewer, shopOwnerId?: string | nu
   return 'contact';
 }
 
-const roundDistance = (value: unknown) =>
-  typeof value === 'number' && !isNaN(value) ? Math.round(value) : value;
-
 /** Returns a copy of a shop object with the fields this viewer may not see removed. */
 export function redactShopForViewer<T>(shop: T, viewer: ShopViewer): T {
   if (!shop || typeof shop !== 'object') return shop;
@@ -51,24 +48,16 @@ export function redactShopForViewer<T>(shop: T, viewer: ShopViewer): T {
     // The owner's personal email, phone and location are private.
     out.owner = { id: out.owner.id, name: out.owner.name, role: out.owner.role };
   }
-
-  if (level === 'public') {
-    for (const key of SHOP_CONTACT_FIELDS) delete out[key];
-    if ('distanceKm' in out) out.distanceKm = roundDistance(out.distanceKm);
-  }
   return out;
 }
 
-/** Same as redactShopForViewer, for a product that embeds its shop (and maybe distanceKm). */
+/** Same as redactShopForViewer, for a product that embeds its shop. */
 export function redactProductForViewer<T>(product: T, viewer: ShopViewer): T {
   if (!product || typeof product !== 'object') return product;
   const source = product as any;
   const out: any = { ...source };
   if (source.shop) {
     out.shop = redactShopForViewer(source.shop, viewer);
-  }
-  if ('distanceKm' in out && getShopAccessLevel(viewer, source.shop?.ownerId) === 'public') {
-    out.distanceKm = roundDistance(out.distanceKm);
   }
   return out;
 }

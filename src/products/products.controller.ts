@@ -67,7 +67,8 @@ export class ProductsController {
       minRating: minRating ? Number(minRating) : undefined,
       maxBudget,
       locationSearch,
-      includeAddressInSearch: Boolean(req.user?.id),
+      // #36: shop address is public again, so search matches it for everyone.
+      includeAddressInSearch: true,
     });
     return redactResponseForViewer(result, req.user);
   }

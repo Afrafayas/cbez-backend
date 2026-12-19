@@ -2,6 +2,7 @@ import { Controller, Get, Post, Body, Param, Query, UseGuards, Request } from '@
 import { AuthGuard } from '@nestjs/passport';
 import { ActivityLogsService } from './activity-logs.service';
 import { VerifiedSellerGuard } from '../auth/verified-seller.guard';
+import { isAdminRole } from '../auth/roles';
 
 @Controller('activity-logs')
 export class ActivityLogsController {
@@ -71,7 +72,9 @@ export class ActivityLogsController {
   @UseGuards(AuthGuard('jwt'), VerifiedSellerGuard)
   @Get('seller/customers')
   async findSellerCustomerLogs(@Request() req: any, @Query('shopId') shopId?: string) {
-    return this.activityLogsService.findSellerCustomerLogs(req.user?.id, shopId);
+    // Sellers always get their own shop from the token (any other shopId is ignored);
+    // only admins may choose a shop by shopId (bug #38).
+    return this.activityLogsService.findSellerCustomerLogs(req.user?.id, shopId, isAdminRole(req.user?.role));
   }
 
   @Get('user/:userId')

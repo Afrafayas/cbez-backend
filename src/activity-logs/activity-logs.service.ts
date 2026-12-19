@@ -1,19 +1,17 @@
 import { Injectable, NotFoundException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SELLER_VERIFICATION_MESSAGE } from '../shops/shop-profile.helper';
+import { matchLogToShop } from './log-shop-match';
 
 @Injectable()
 export class ActivityLogsService {
   constructor(private prisma: PrismaService) { }
 
   private sanitizeDetails(details?: string | null): string | null {
+    // Bug #38: logs with an unknown shop are no longer relabelled as a real shop name
+    // ("Unknown Seller Shop" used to become "Kochi Gadgets World"), which could match a real shop.
     if (!details) return null;
-    let cleaned = details;
-    if (cleaned.includes('Unknown Seller Shop')) {
-      cleaned = cleaned.replace(/"Unknown Seller Shop"/g, '"Kochi Gadgets World"');
-      cleaned = cleaned.replace(/\(Shop:\s*"Unknown Seller Shop"\)/g, '(Shop: "Kochi Gadgets World")');
-    }
-    return cleaned;
+    return details;
   }
 
   private sanitizeLogs(logs: any[]) {
@@ -274,6 +272,13 @@ export class ActivityLogsService {
       });
     }
 
+    // Each owned shop with all of its products, for exact log-to-shop matching.
+    const shopScopes = shops.map((s) => ({
+      id: s.id,
+      name: s.name,
+      products: (s.products || []).map((p) => ({ id: p.id, name: p.name })),
+    }));
+
     if (shopIds.size === 0 && productIds.size === 0) {
       return {
         success: true,
@@ -341,45 +346,8 @@ export class ActivityLogsService {
       }
 
       // RULE 3: ONLY VISIBLE THEIR PRODUCTS AND RELATED ACTIVITY LOGS
-      let isRelevant = false;
-
-      // 3.1 Match product IDs
-      for (const pId of productIds) {
-        if (detailsLower.includes(pId.toLowerCase())) {
-          isRelevant = true;
-          break;
-        }
-      }
-
-      // 3.2 Match product names
-      if (!isRelevant) {
-        for (const pName of productNames) {
-          if (pName.length >= 3 && detailsLower.includes(pName)) {
-            isRelevant = true;
-            break;
-          }
-        }
-      }
-
-      // 3.3 Match shop IDs
-      if (!isRelevant) {
-        for (const sId of shopIds) {
-          if (detailsLower.includes(sId.toLowerCase())) {
-            isRelevant = true;
-            break;
-          }
-        }
-      }
-
-      // 3.4 Match shop names
-      if (!isRelevant) {
-        for (const sName of shopNames) {
-          if (sName.length >= 3 && detailsLower.includes(sName)) {
-            isRelevant = true;
-            break;
-          }
-        }
-      }
+      // Exact ID / exact shop-name match only (bug #38: no substring matching).
+      const isRelevant = shopScopes.some((scope) => matchLogToShop(details, scope).relevant);
 
       if (!isRelevant) {
         continue;
@@ -467,34 +435,17 @@ export class ActivityLogsService {
     let logs = rawLogs;
 
     // If caller is an agent (not admin), only show customer logs related to their own products/shop
+    // (exact ID / exact shop-name match, bug #38).
     if (currentUser && currentUser.role !== 'admin') {
       const shops = await this.prisma.shop.findMany({
         where: { ownerId: currentUser.id },
         include: { products: true },
       });
-      const shopIds = new Set(shops.map((s) => s.id));
-      const shopNames = new Set(shops.map((s) => s.name.trim().toLowerCase()));
-      const products = shops.flatMap((s) => s.products);
-      const productIds = new Set(products.map((p) => p.id));
-      const productNames = new Set(products.map((p) => p.name.trim().toLowerCase()));
 
       logs = rawLogs.filter((log) => {
         // Exclude agent's own actions
         if (log.userId === currentUser.id) return false;
-        const details = (log.details || '').toLowerCase();
-        for (const pId of productIds) {
-          if (details.includes(pId.toLowerCase())) return true;
-        }
-        for (const pName of productNames) {
-          if (pName.length >= 3 && details.includes(pName)) return true;
-        }
-        for (const sId of shopIds) {
-          if (details.includes(sId.toLowerCase())) return true;
-        }
-        for (const sName of shopNames) {
-          if (sName.length >= 3 && details.includes(sName)) return true;
-        }
-        return false;
+        return shops.some((s) => matchLogToShop(log.details, s).relevant);
       });
     }
 
@@ -544,11 +495,15 @@ export class ActivityLogsService {
     return this.findMine(currentUser.id);
   }
 
-  async findSellerCustomerLogs(sellerUserId?: string, shopId?: string) {
+  /**
+   * Customer logs for one shop. A seller always gets the shop from their own token and any
+   * shopId they pass is ignored (bug #38). Only admins may pick any shop by shopId.
+   */
+  async findSellerCustomerLogs(sellerUserId?: string, shopId?: string, isAdmin = false) {
     let shop: any = null;
-    if (sellerUserId) {
+    if (isAdmin && shopId) {
       shop = await this.prisma.shop.findUnique({
-        where: { ownerId: sellerUserId },
+        where: { id: shopId },
         include: {
           subscription: {
             include: { plan: true },
@@ -558,9 +513,9 @@ export class ActivityLogsService {
       });
     }
 
-    if (!shop && shopId) {
+    if (!shop && sellerUserId) {
       shop = await this.prisma.shop.findUnique({
-        where: { id: shopId },
+        where: { ownerId: sellerUserId },
         include: {
           subscription: {
             include: { plan: true },
@@ -629,7 +584,6 @@ export class ActivityLogsService {
       productMap.set(p.name.toLowerCase(), pData);
     });
 
-    const shopNameLower = shop.name.toLowerCase();
     const filteredLogs: any[] = [];
     const seenLogKeys = new Set<string>();
 
@@ -647,29 +601,12 @@ export class ActivityLogsService {
       const details = this.sanitizeDetails(log.details) || '';
       const detailsLower = details.toLowerCase();
 
-      let matchedProduct: any = null;
-      let isRelevant = false;
-
-      if (detailsLower.includes(shopNameLower)) {
-        isRelevant = true;
-      }
-
-      for (const [key, prod] of productMap.entries()) {
-        if (detailsLower.includes(key)) {
-          matchedProduct = prod;
-          isRelevant = true;
-          break;
-        }
-      }
+      // Exact ID / exact shop-name match only (bug #38: no substring matching).
+      const match = matchLogToShop(details, shop);
+      const isRelevant = match.relevant;
+      let matchedProduct: any = match.product ? productMap.get(match.product.id) || null : null;
 
       const prodIdMatch = details.match(/\(ID:\s*([^\s,\)]+)/);
-      if (prodIdMatch && prodIdMatch[1]) {
-        const pId = prodIdMatch[1];
-        if (productMap.has(pId)) {
-          matchedProduct = productMap.get(pId);
-          isRelevant = true;
-        }
-      }
 
       // Strictly require product to belong to this shop, unless it is a location/directions click for this shop
       const isShopLevelAction = log.action === 'LOCATION_CLICK' || log.action === 'DIRECTIONS_CLICK';

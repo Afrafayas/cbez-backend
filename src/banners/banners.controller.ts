@@ -29,7 +29,7 @@ export class BannersController {
   @UseGuards(OptionalJwtAuthGuard)
   @Get('active')
   async getActiveBanners(@Request() req: any, @Query('type') type?: string) {
-    // Shop phone/WhatsApp are for logged-in users only.
+    // Shop phone/WhatsApp are public (#36); only KYC/private shop data is removed for non-owners.
     const result: any = await this.bannersService.findActivePublic(type);
     return {
       ...result,
