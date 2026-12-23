@@ -211,4 +211,33 @@ describe('ProductsController write access control', () => {
       expect(prisma.product.create.mock.calls[0][0].data.shopId).toBe('shop-2');
     });
   });
+
+  // #46: optional Charging Cycle (specs['Charging Cycle']) must be a whole number >= 0.
+  describe('Charging Cycle (#46)', () => {
+    const apple = { name: 'iPhone 15', brand: 'Apple', category: 'Smartphones & Mobiles', description: 'D', price: 10, stock: 1 };
+    const savedSpecs = (call: any) => JSON.parse(call[0].data.specsJson);
+
+    it.each([['245'], [245], ['0']])('create with %p → saved', async (value) => {
+      await http().post('/products').set(auth('owner-1')).send({ ...apple, specs: { 'Charging Cycle': value } }).expect(201);
+      expect(String(savedSpecs(prisma.product.create.mock.calls[0])['Charging Cycle'])).toBe(String(value));
+    });
+
+    it.each([['-1'], ['2.5'], ['abc'], [-3], [1.5]])('create with %p → 400, nothing saved', async (value) => {
+      await http().post('/products').set(auth('owner-1')).send({ ...apple, specs: { 'Charging Cycle': value } }).expect(400);
+      expect(prisma.product.create).not.toHaveBeenCalled();
+    });
+
+    it('create without it (or empty) → still fine', async () => {
+      await http().post('/products').set(auth('owner-1')).send(apple).expect(201);
+      await http().post('/products').set(auth('owner-1')).send({ ...apple, specs: { 'Charging Cycle': '' } }).expect(201);
+    });
+
+    it('update: valid saved, invalid → 400', async () => {
+      await http().put('/products/p-1').set(auth('owner-1')).send({ specs: { 'Charging Cycle': '300' } }).expect(200);
+      expect(savedSpecs(prisma.product.update.mock.calls[0])['Charging Cycle']).toBe('300');
+      prisma.product.update.mockClear();
+      await http().put('/products/p-1').set(auth('admin-1')).send({ specs: { 'Charging Cycle': '-5' } }).expect(400);
+      expect(prisma.product.update).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -6,6 +6,7 @@ import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { categorySpecifications } from '../categories/category-specifications';
+import { assertValidChargingCycle } from './charging-cycle';
 
 @Injectable()
 export class ProductsService {
@@ -54,6 +55,9 @@ export class ProductsService {
       // Check Subscription Plan & Product Limit dynamically
       await this.subscriptionsService.checkProductLimit(shop.id);
     }
+
+    // #46: optional Charging Cycle must be a whole number >= 0
+    assertValidChargingCycle(dto.specs);
 
     // Specifications are dynamically enriched from category specifications (RAM, Storage, Cameras, Battery, etc.)
     const sanitizedSpecs = await this.sanitizeSpecs(dto.specs, dto.category, dto);
@@ -655,6 +659,7 @@ export class ProductsService {
     if (dto.stock !== undefined) updateData.stock = Number(dto.stock);
 
     if (dto.specs !== undefined) {
+      assertValidChargingCycle(dto.specs); // #46
       const targetCategory = dto.category || product.category;
       const sanitizedSpecs = await this.sanitizeSpecs(dto.specs, targetCategory, dto);
       updateData.specsJson = JSON.stringify(sanitizedSpecs);
