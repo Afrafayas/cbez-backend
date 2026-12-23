@@ -606,9 +606,9 @@ export class ProductsService {
     };
   }
 
-  async findByShop(shopId: string) {
+  async findByShop(shopId: string, inStockOnly = false) {
     const products = await this.prisma.product.findMany({
-      where: { shopId },
+      where: inStockOnly ? { shopId, stock: { gt: 0 } } : { shopId },
       orderBy: { createdAt: 'desc' },
       include: { shop: true },
     });
