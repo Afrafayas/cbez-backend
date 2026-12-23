@@ -101,6 +101,44 @@ export class CategoriesService {
     };
   }
 
+  /**
+   * #41: categories with the number of products customers can see in the marketplace:
+   * from a verified shop and in stock (stock > 0), the same rule as the public product list.
+   * Counted in the database (groupBy), not by loading products. Category names are matched
+   * case-insensitively.
+   */
+  async findAllWithCounts() {
+    const [categories, verifiedShops] = await Promise.all([
+      this.prisma.category.findMany({ orderBy: { name: 'asc' } }),
+      this.prisma.shop.findMany({ where: { verified: true }, select: { id: true } }),
+    ]);
+
+    const norm = (s?: string | null) => (s || '').trim().toLowerCase();
+    const counts = new Map<string, number>();
+    if (verifiedShops.length > 0) {
+      const groups = await this.prisma.product.groupBy({
+        by: ['category'],
+        where: { stock: { gt: 0 }, shopId: { in: verifiedShops.map((s) => s.id) } },
+        _count: { _all: true },
+      });
+      for (const g of groups) {
+        const key = norm(g.category);
+        counts.set(key, (counts.get(key) || 0) + (g._count?._all || 0));
+      }
+    }
+
+    return {
+      success: true,
+      message: 'Categories with product counts fetched successfully',
+      data: {
+        categories: categories.map((c) => ({
+          ...this.formatCategory(c),
+          productCount: counts.get(norm(c.name)) || 0,
+        })),
+      },
+    };
+  }
+
   /** By id, or by slug/name (e.g. GET /categories/smartphones). */
   async findOne(id: string) {
     const category = await this.prisma.category.findFirst({
