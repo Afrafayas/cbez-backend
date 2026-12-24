@@ -87,8 +87,16 @@ export class ProductsController {
 
   @UseGuards(OptionalJwtAuthGuard)
   @Get('shop/:shopId')
-  async findByShop(@Request() req: any, @Param('shopId') shopId: string) {
-    return redactResponseForViewer(await this.productsService.findByShop(shopId), req.user);
+  async findByShop(
+    @Request() req: any,
+    @Param('shopId') shopId: string,
+    @Query('inStockOnly') inStockOnly?: string,
+  ) {
+    // Optional (#44): inStockOnly=true returns only products with stock > 0. Default unchanged.
+    return redactResponseForViewer(
+      await this.productsService.findByShop(shopId, inStockOnly === 'true'),
+      req.user,
+    );
   }
 
   @UseGuards(OptionalJwtAuthGuard)

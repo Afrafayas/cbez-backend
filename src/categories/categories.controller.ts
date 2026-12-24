@@ -13,6 +13,16 @@ export class CategoriesController {
     return this.categoriesService.findAll();
   }
 
+  /**
+   * #41: public. Each category with productCount = products customers can see in the
+   * marketplace (verified shop, stock > 0). Additive; GET /categories is unchanged.
+   * Declared before ':id' so "with-counts" is not read as an id.
+   */
+  @Get('with-counts')
+  async findAllWithCounts() {
+    return this.categoriesService.findAllWithCounts();
+  }
+
   @Get(':id')
   async findOne(@Param('id') id: string) {
     return this.categoriesService.findOne(id);
