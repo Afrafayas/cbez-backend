@@ -15,6 +15,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(private prisma: PrismaService) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      // New tokens have no expiry (#49); older ones that have one still follow it.
       ignoreExpiration: false,
       // Env only, no fallback: throws (and stops startup) if JWT_SECRET is missing.
       secretOrKey: getJwtSecret(),

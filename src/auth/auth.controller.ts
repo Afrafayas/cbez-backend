@@ -74,6 +74,13 @@ export class AuthController {
     return this.authService.login(dto, ipAddress, userAgent);
   }
 
+  /** Swaps a valid, unexpired token (e.g. an old 7-day one) for one without expiry (#49). An invalid, expired or deleted-user token gets 401. */
+  @UseGuards(AuthGuard('jwt'))
+  @Post('refresh')
+  refresh(@Request() req: any) {
+    return this.authService.refreshToken(req.user);
+  }
+
   @UseGuards(AuthGuard('jwt'))
   @Get('me')
   async getProfile(@Request() req: any) {

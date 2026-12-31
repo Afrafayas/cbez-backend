@@ -415,10 +415,22 @@ export class AuthService {
     };
   }
 
+  /**
+   * New token without expiry for a user whose current token was already checked by the JWT guard (valid, not
+   * expired, account still exists). Same payload as a login token; the role is the current one.
+   */
+  refreshToken(user: { id: string; email?: string | null; phone?: string | null; role: string }) {
+    return {
+      success: true,
+      message: 'Token refreshed successfully',
+      data: {
+        token: this.generateToken(user.id, user.email || user.phone || user.id, user.role),
+      },
+    };
+  }
+
+  /** Login tokens never expire, for every role (#49, TL decision). */
   private generateToken(userId: string, identifier: string, role: string): string {
-    return this.jwtService.sign(
-      { sub: userId, identifier, role },
-      { expiresIn: '7d' },
-    );
+    return this.jwtService.sign({ sub: userId, identifier, role });
   }
 }
