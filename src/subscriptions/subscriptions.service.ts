@@ -6,6 +6,7 @@ import { AssignSubscriptionDto } from './dto/assign-subscription.dto';
 import { SELLER_VERIFICATION_MESSAGE } from '../shops/shop-profile.helper';
 import { OtpService } from '../auth/otp.service';
 import { ActivityLogsService } from '../activity-logs/activity-logs.service';
+import { calculatePlanChange, getEffectiveProductLimit, getSubscriptionEndDate } from './subscription-carry-over';
 
 @Injectable()
 export class SubscriptionsService implements OnModuleInit {
@@ -184,6 +185,14 @@ export class SubscriptionsService implements OnModuleInit {
       );
     }
 
+    // Queued plans and plan history (#48) also point to the plan
+    const queueRows = await this.prisma.shopSubscriptionQueue.count({ where: { planId: id } });
+    if (queueRows > 0) {
+      throw new BadRequestException(
+        `Cannot delete subscription plan "${plan.name}" because it is part of shop subscription history. Deactivate the plan instead.`,
+      );
+    }
+
     await this.prisma.subscriptionPlan.delete({ where: { id } });
 
     return {
@@ -236,6 +245,7 @@ export class SubscriptionsService implements OnModuleInit {
             startDate: newStartDate,
             endDate: newEndDate,
             status: 'ACTIVE',
+            productLimit: null, // a queued plan uses its own limit
             lastAlertSentAt: null,
           },
           include: { plan: true },
@@ -263,8 +273,8 @@ export class SubscriptionsService implements OnModuleInit {
   }
 
   /**
-   * Assign or queue a subscription plan for a shop.
-   * If an active non-expired plan is running, the new plan is queued like a mobile recharge pack.
+   * Assign a subscription plan to a shop. It always starts immediately (#48); nothing is queued.
+   * Days and product slots left on the current plan are carried over (not on shop approval).
    */
   async assignPlanToShop(dto: AssignSubscriptionDto) {
     const shop = await this.prisma.shop.findUnique({
@@ -299,6 +309,13 @@ export class SubscriptionsService implements OnModuleInit {
       new Date(currentSub.endDate) > now &&
       !dto.forceImmediate;
 
+    // #48: the new plan starts now and keeps the days and product slots left on the current plan.
+    // Shop approval (forceImmediate) starts a fresh plan with nothing carried over.
+    const productCount = dto.forceImmediate
+      ? 0
+      : await this.prisma.product.count({ where: { shopId: dto.shopId } });
+    const change = calculatePlanChange(dto.forceImmediate ? null : currentSub, plan, productCount, now);
+
     // Record Transaction if transaction info or amount provided or price > 0
     const amount = dto.amount !== undefined ? Number(dto.amount) : Number(plan.price || 0);
     const txnType = dto.type || (!shop.verified ? 'INITIAL_VERIFICATION' : isCurrentActive ? 'RENEWAL' : 'PLAN_CHANGE');
@@ -320,45 +337,27 @@ export class SubscriptionsService implements OnModuleInit {
       });
     }
 
-    // MOBILE RECHARGE LOGIC:
-    // If shop already has an active, non-expired subscription and forceImmediate is not set:
-    // Queue the new subscription!
-    if (isCurrentActive) {
-      const queuedSub = await this.prisma.shopSubscriptionQueue.create({
+    // Keep the old plan as history (the shop has only one subscription row, which is overwritten below)
+    if (currentSub && !dto.forceImmediate) {
+      const oldStart = new Date(currentSub.startDate || currentSub.createdAt);
+      const oldEnd = getSubscriptionEndDate(currentSub)!;
+      await this.prisma.shopSubscriptionQueue.create({
         data: {
           shopId: dto.shopId,
-          planId: plan.id,
-          durationDays,
-          status: 'QUEUED',
-          transactionId: createdTransaction?.id || dto.transactionId || null,
-          notes: dto.notes || `Queued pack to activate after current plan expires on ${new Date(currentSub.endDate!).toLocaleDateString('en-IN')}`,
+          planId: currentSub.planId,
+          durationDays: currentSub.plan?.durationDays || 30,
+          status: 'REPLACED',
+          notes:
+            `Plan "${currentSub.plan?.name || 'Unknown'}" replaced by "${plan.name}" on ${now.toISOString()}. ` +
+            `Start: ${oldStart.toISOString()}. End: ${oldEnd.toISOString()}. ` +
+            `Product limit: ${getEffectiveProductLimit(currentSub)}, products listed: ${productCount}. ` +
+            `Carried over: ${change.carriedOverDays} days, ${change.carriedOverProducts} products.`,
         },
-        include: { plan: true },
       });
-
-      if (shop.ownerId) {
-        await this.activityLogsService.log(
-          shop.ownerId,
-          'QUEUE_SUBSCRIPTION',
-          `Queued subscription plan "${plan.name}" (${durationDays} days) for store "${shop.name}". Will activate after current plan expires on ${new Date(currentSub.endDate!).toLocaleDateString('en-IN')}.`,
-        );
-      }
-
-      return {
-        success: true,
-        message: `Plan "${plan.name}" queued successfully. It will activate automatically after your current plan expires on ${new Date(currentSub.endDate!).toLocaleDateString('en-IN')}.`,
-        data: {
-          queued: true,
-          queuedSubscription: queuedSub,
-          currentSubscription: currentSub,
-          transaction: createdTransaction,
-        },
-      };
     }
 
-    // Otherwise, activate immediately!
     const startDate = now;
-    const endDate = new Date(now.getTime() + durationDays * 86400000);
+    const endDate = change.endDate;
 
     const subscription = await this.prisma.shopSubscription.upsert({
       where: { shopId: dto.shopId },
@@ -368,6 +367,7 @@ export class SubscriptionsService implements OnModuleInit {
         startDate,
         endDate,
         status: 'ACTIVE',
+        productLimit: change.productLimit,
         lastAlertSentAt: null,
       },
       update: {
@@ -375,6 +375,7 @@ export class SubscriptionsService implements OnModuleInit {
         startDate,
         endDate,
         status: 'ACTIVE',
+        productLimit: change.productLimit,
         lastAlertSentAt: null,
       },
       include: {
@@ -383,11 +384,14 @@ export class SubscriptionsService implements OnModuleInit {
       },
     });
 
+    const carriedOverText = dto.forceImmediate
+      ? ''
+      : ` Carried over: ${change.carriedOverDays} days, ${change.carriedOverProducts} products.`;
     if (shop.ownerId) {
       await this.activityLogsService.log(
         shop.ownerId,
         'ASSIGN_SUBSCRIPTION',
-        `Assigned subscription plan "${plan.name}" (${durationDays} days, valid until ${endDate.toLocaleDateString('en-IN')}) to shop "${shop.name}".`,
+        `Assigned subscription plan "${plan.name}" (${durationDays} days, valid until ${endDate.toLocaleDateString('en-IN')}) to shop "${shop.name}".${carriedOverText}`,
       );
     }
 
@@ -398,6 +402,9 @@ export class SubscriptionsService implements OnModuleInit {
         queued: false,
         subscription,
         transaction: createdTransaction,
+        carriedOverDays: change.carriedOverDays,
+        carriedOverProducts: change.carriedOverProducts,
+        productLimit: change.effectiveProductLimit,
       },
     };
   }
@@ -424,7 +431,7 @@ export class SubscriptionsService implements OnModuleInit {
       include: { plan: true },
     });
 
-    const productLimit = sub?.plan ? sub.plan.productLimit : 0;
+    const productLimit = sub?.plan ? getEffectiveProductLimit(sub) : 0;
     const canAddProduct = Boolean(
       shop.verified && !isExpired && sub && sub.plan.status === 'ACTIVE' && activeProductCount < productLimit,
     );
@@ -507,7 +514,8 @@ export class SubscriptionsService implements OnModuleInit {
     }
 
     const currentCount = await this.prisma.product.count({ where: { shopId } });
-    if (currentCount >= sub.plan.productLimit) {
+    const productLimit = getEffectiveProductLimit(sub);
+    if (currentCount >= productLimit) {
       throw new ForbiddenException(
         'You have reached the maximum number of products allowed for your current subscription plan. Please upgrade or change your subscription plan to add more products.',
       );
@@ -516,7 +524,7 @@ export class SubscriptionsService implements OnModuleInit {
     return {
       allowed: true,
       currentCount,
-      productLimit: sub.plan.productLimit,
+      productLimit,
       planName: sub.plan.name,
       endDate: sub.endDate,
     };
@@ -584,6 +592,7 @@ export class SubscriptionsService implements OnModuleInit {
               startDate: newStartDate,
               endDate: newEndDate,
               status: 'ACTIVE',
+              productLimit: null, // a queued plan uses its own limit
               lastAlertSentAt: null,
             },
           });

@@ -196,6 +196,7 @@ model ShopSubscription {
   startDate             DateTime? @default(now())
   endDate               DateTime?
   status                String?   @default("ACTIVE") // "ACTIVE" | "EXPIRED"
+  productLimit          Int? // Shop's own limit incl. carried-over slots (#48). Empty = plan.productLimit
   lastAlertSentAt       DateTime?
 }
 
@@ -211,7 +212,7 @@ model ShopSubscriptionQueue {
   plan          SubscriptionPlan? @relation(fields: [planId], references: [id], onDelete: Restrict)
 
   durationDays  Int      @default(30)
-  status        String   @default("QUEUED") // "QUEUED" | "ACTIVATED" | "CANCELLED"
+  status        String   @default("QUEUED") // "QUEUED" | "ACTIVATED" | "CANCELLED" | "REPLACED" (old plan kept as history, #48)
   
   transactionId String?
   notes         String?

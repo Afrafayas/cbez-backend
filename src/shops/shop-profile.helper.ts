@@ -1,3 +1,5 @@
+import { getEffectiveProductLimit } from '../subscriptions/subscription-carry-over';
+
 export interface ShopProfileCompletion {
   completionPercentage: number;
   completedFields: string[];
@@ -88,7 +90,7 @@ export function formatShopModel(shop: any, currentProductsCount?: number, fallba
     : (shop._count?.products ?? (Array.isArray(shop.products) ? shop.products.length : 0));
 
   const plan = shop.subscription?.plan;
-  const productLimit = plan ? plan.productLimit : 0;
+  const productLimit = plan ? getEffectiveProductLimit(shop.subscription) : 0;
   const remaining = Math.max(0, productLimit - currentProducts);
 
   const isVerified = Boolean(shop.verified);
