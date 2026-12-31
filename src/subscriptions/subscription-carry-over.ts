@@ -45,8 +45,6 @@ export interface PlanChange {
  * Product limit:
  * - same plan, still active (renewal): the shop's current limit, unchanged
  * - different plan, current one active: slots the shop can still add = new plan limit + slots left
- *   of the current plan's own limit. Slots carried over earlier are not carried over again, so
- *   switching back and forth does not keep raising the limit.
  * - current plan expired, or no plan: the new plan's limit, nothing carried over
  */
 export function calculatePlanChange(
@@ -65,8 +63,7 @@ export function calculatePlanChange(
   if (limitUnchanged) {
     productLimit = current!.productLimit ?? null;
   } else if (isActive) {
-    const ownLimit = Math.min(getEffectiveProductLimit(current), current!.plan?.productLimit ?? 0);
-    carriedOverProducts = Math.max(0, ownLimit - currentProductCount);
+    carriedOverProducts = Math.max(0, getEffectiveProductLimit(current) - currentProductCount);
     const limit = currentProductCount + newPlan.productLimit + carriedOverProducts;
     productLimit = limit === newPlan.productLimit ? null : limit;
   }
