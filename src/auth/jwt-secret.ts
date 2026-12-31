@@ -23,6 +23,5 @@ export function getJwtSecret(): string {
 export const jwtModuleOptions: JwtModuleAsyncOptions = {
   useFactory: () => ({
     secret: getJwtSecret(),
-    signOptions: { expiresIn: '7d' },
   }),
 };
