@@ -140,12 +140,21 @@ describe('SubscriptionsService plan changes (#48)', () => {
     expect(state.queue[0].notes).toContain(`limit unchanged (${limit} products)`);
   });
 
-  it('a later change to a different plan uses the earlier carried-over limit', async () => {
+  it('slots carried over earlier are not carried over again on a later change', async () => {
     const { service, state } = setup({ sub: { planId: 'std', endDate: inDays(12), productLimit: 65 }, products: 40 });
     const res = await assign(service, 'pro');
-    // 25 slots left + 50 new = 75 more on top of 40 listed
-    expect(res.data).toMatchObject({ carriedOverProducts: 25, productLimit: 115, limitUnchanged: false });
-    expect(state.sub.productLimit).toBe(115);
+    // Standard's own 10 slots are used up, so only Premium's 50 are added on top of 40 listed
+    expect(res.data).toMatchObject({ carriedOverProducts: 0, productLimit: 90, limitUnchanged: false });
+    expect(state.sub.productLimit).toBe(90);
+  });
+
+  it('Standard -> Premium -> Standard -> Premium: the limit stays 60', async () => {
+    const { service, state } = setup({ sub: { planId: 'std', endDate: inDays(12) }, products: 10 });
+    for (const [planId, carried] of [['pro', 0], ['std', 40], ['pro', 0]] as const) {
+      const res = await assign(service, planId);
+      expect(res.data).toMatchObject({ carriedOverProducts: carried, productLimit: 60 });
+      expect(state.sub).toMatchObject({ planId, productLimit: 60 });
+    }
   });
 
   it('shop over its limit renewing the same active plan: limit unchanged, still cannot add', async () => {
