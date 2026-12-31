@@ -274,7 +274,7 @@ export class SubscriptionsService implements OnModuleInit {
 
   /**
    * Assign a subscription plan to a shop. It always starts immediately (#48); nothing is queued.
-   * Days and product slots left on the current plan are carried over (not on shop approval).
+   * Days left on the current active plan are carried over (not on shop approval).
    */
   async assignPlanToShop(dto: AssignSubscriptionDto) {
     const shop = await this.prisma.shop.findUnique({
@@ -309,7 +309,7 @@ export class SubscriptionsService implements OnModuleInit {
       new Date(currentSub.endDate) > now &&
       !dto.forceImmediate;
 
-    // #48: the new plan starts now and keeps the days and product slots left on the current plan.
+    // #48: the new plan starts now and keeps the days left on the current active plan (limit rule: calculatePlanChange).
     // Shop approval (forceImmediate) starts a fresh plan with nothing carried over.
     const productCount = dto.forceImmediate
       ? 0
@@ -337,6 +337,12 @@ export class SubscriptionsService implements OnModuleInit {
       });
     }
 
+    const carriedOver =
+      `Carried over: ${change.carriedOverDays} days, ` +
+      (change.limitUnchanged
+        ? `limit unchanged (${change.effectiveProductLimit} products).`
+        : `${change.carriedOverProducts} products.`);
+
     // Keep the old plan as history (the shop has only one subscription row, which is overwritten below)
     if (currentSub && !dto.forceImmediate) {
       const oldStart = new Date(currentSub.startDate || currentSub.createdAt);
@@ -351,7 +357,7 @@ export class SubscriptionsService implements OnModuleInit {
             `Plan "${currentSub.plan?.name || 'Unknown'}" replaced by "${plan.name}" on ${now.toISOString()}. ` +
             `Start: ${oldStart.toISOString()}. End: ${oldEnd.toISOString()}. ` +
             `Product limit: ${getEffectiveProductLimit(currentSub)}, products listed: ${productCount}. ` +
-            `Carried over: ${change.carriedOverDays} days, ${change.carriedOverProducts} products.`,
+            carriedOver,
         },
       });
     }
@@ -384,9 +390,7 @@ export class SubscriptionsService implements OnModuleInit {
       },
     });
 
-    const carriedOverText = dto.forceImmediate
-      ? ''
-      : ` Carried over: ${change.carriedOverDays} days, ${change.carriedOverProducts} products.`;
+    const carriedOverText = dto.forceImmediate ? '' : ` ${carriedOver}`;
     if (shop.ownerId) {
       await this.activityLogsService.log(
         shop.ownerId,
@@ -405,6 +409,7 @@ export class SubscriptionsService implements OnModuleInit {
         carriedOverDays: change.carriedOverDays,
         carriedOverProducts: change.carriedOverProducts,
         productLimit: change.effectiveProductLimit,
+        limitUnchanged: change.limitUnchanged,
       },
     };
   }

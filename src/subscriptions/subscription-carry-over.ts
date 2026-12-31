@@ -1,10 +1,11 @@
 /**
  * Plan change rules (#48): when the admin assigns a plan, it starts immediately and the shop
- * keeps the days and product slots it had left on its current plan.
+ * keeps the days left on its current active plan. Product slots: see calculatePlanChange.
  */
 const DAY_MS = 86400000;
 
 interface SubscriptionLike {
+  planId?: string | null;
   status?: string | null;
   startDate?: Date | string | null;
   endDate?: Date | string | null;
@@ -29,39 +30,50 @@ export function getSubscriptionEndDate(sub?: SubscriptionLike | null): Date | nu
 
 export interface PlanChange {
   endDate: Date;
-  /** Value to store: null when it equals the plan's own limit, so later plan edits still apply. */
+  /** Value to store: null = use the plan's own limit, so later plan edits still apply. */
   productLimit: number | null;
   effectiveProductLimit: number;
   carriedOverDays: number;
   carriedOverProducts: number;
+  /** Renewal of the same active plan: the shop keeps its current limit. */
+  limitUnchanged: boolean;
 }
 
 /**
- * newEnd = now + new duration + time left on the current plan
- * slots the shop can still add = new plan limit + slots left on the current plan
- * An expired (or missing) plan carries over nothing.
+ * End date: now + new duration + time left on the current active plan.
+ *
+ * Product limit:
+ * - same plan, still active (renewal): the shop's current limit, unchanged
+ * - different plan, current one active: slots the shop can still add = new plan limit + slots left
+ * - current plan expired, or no plan: the new plan's limit, nothing carried over
  */
 export function calculatePlanChange(
   current: SubscriptionLike | null | undefined,
-  newPlan: { productLimit: number; durationDays?: number | null },
+  newPlan: { id: string; productLimit: number; durationDays?: number | null },
   currentProductCount: number,
   now: Date,
 ): PlanChange {
   const currentEnd = getSubscriptionEndDate(current);
   const isActive = Boolean(current && current.status !== 'EXPIRED' && currentEnd && currentEnd > now);
-
   const remainingMs = isActive ? currentEnd!.getTime() - now.getTime() : 0;
-  const carriedOverProducts = isActive
-    ? Math.max(0, getEffectiveProductLimit(current) - currentProductCount)
-    : 0;
+  const limitUnchanged = isActive && current!.planId === newPlan.id;
 
-  const effectiveProductLimit = currentProductCount + newPlan.productLimit + carriedOverProducts;
+  let productLimit: number | null = null;
+  let carriedOverProducts = 0;
+  if (limitUnchanged) {
+    productLimit = current!.productLimit ?? null;
+  } else if (isActive) {
+    carriedOverProducts = Math.max(0, getEffectiveProductLimit(current) - currentProductCount);
+    const limit = currentProductCount + newPlan.productLimit + carriedOverProducts;
+    productLimit = limit === newPlan.productLimit ? null : limit;
+  }
 
   return {
     endDate: new Date(now.getTime() + (newPlan.durationDays || 30) * DAY_MS + remainingMs),
-    productLimit: effectiveProductLimit === newPlan.productLimit ? null : effectiveProductLimit,
-    effectiveProductLimit,
+    productLimit,
+    effectiveProductLimit: productLimit ?? newPlan.productLimit,
     carriedOverDays: Math.ceil(remainingMs / DAY_MS),
     carriedOverProducts,
+    limitUnchanged,
   };
 }

@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { SubscriptionsService } from './subscriptions.service';
 import { formatShopModel } from '../shops/shop-profile.helper';
 
-// #48: an assigned plan starts immediately and keeps the days and product slots left.
+// #48: an assigned plan starts immediately and keeps the days left; the product limit depends on the case.
 // Real service, in-memory mocks only (no database).
 const DAY = 86400000;
 const NOW = new Date('2026-12-31T10:00:00.000Z');
@@ -94,12 +94,16 @@ describe('SubscriptionsService plan changes (#48)', () => {
     expect(state.queue[0].notes).toContain('Product limit: 55, products listed: 30');
   });
 
-  it('expired plan: nothing carried over', async () => {
-    const { service, state } = setup({ sub: { planId: 'free', endDate: inDays(-1) }, products: 4 });
+  it.each([
+    ['different plan', 'free'],
+    ['same plan', 'std'],
+  ])('expired, %s: plan limit only, no days (an earlier carried-over limit is dropped)', async (_name, planId) => {
+    const { service, state } = setup({ sub: { planId, endDate: inDays(-1), productLimit: 65 }, products: 10 });
     const res = await assign(service, 'std');
 
-    expect(res.data).toMatchObject({ carriedOverDays: 0, carriedOverProducts: 0, productLimit: 14 });
-    expect(state.sub.endDate).toEqual(inDays(30));
+    expect(res.data).toMatchObject({ carriedOverDays: 0, carriedOverProducts: 0, productLimit: 10, limitUnchanged: false });
+    expect(state.sub).toMatchObject({ endDate: inDays(30), productLimit: null });
+    await expect(service.checkProductLimit('shop-1')).rejects.toThrow(ForbiddenException);
   });
 
   it('a plan marked EXPIRED carries nothing over even with a future end date', async () => {
@@ -108,7 +112,7 @@ describe('SubscriptionsService plan changes (#48)', () => {
   });
 
   it('no current plan: plain new plan, no history row, no stored limit', async () => {
-    const { service, state } = setup();
+    const { service, state } = setup({ products: 3 });
     const res = await assign(service, 'std');
 
     expect(res.data).toMatchObject({ carriedOverDays: 0, carriedOverProducts: 0, productLimit: 10 });
@@ -123,17 +127,34 @@ describe('SubscriptionsService plan changes (#48)', () => {
     expect(state.sub).toMatchObject({ planId: 'std', endDate: inDays(130), productLimit: 60 });
   });
 
-  it('renewal of the same plan, and a second change uses the earlier carried-over limit', async () => {
-    const { service, state } = setup({ sub: { planId: 'std', endDate: inDays(12) }, products: 7 });
-    await assign(service, 'std');
-    expect(state.sub).toMatchObject({ endDate: inDays(42), productLimit: 20 });
-
-    const res = await assign(service, 'std');
-    expect(res.data).toMatchObject({ carriedOverDays: 42, carriedOverProducts: 13, productLimit: 30 });
-    expect(state.sub.endDate).toEqual(inDays(72));
+  it.each([
+    ['plan limit', undefined, 10],
+    ['earlier carried-over limit', 65, 65],
+  ])('active renewal of the same plan: days added, limit unchanged on every renewal (%s)', async (_name, stored, limit) => {
+    const { service, state } = setup({ sub: { planId: 'std', endDate: inDays(12), productLimit: stored }, products: 7 });
+    for (const [days, end] of [[12, 42], [42, 72]]) {
+      const res = await assign(service, 'std');
+      expect(res.data).toMatchObject({ carriedOverDays: days, carriedOverProducts: 0, productLimit: limit, limitUnchanged: true });
+      expect(state.sub).toMatchObject({ endDate: inDays(end), productLimit: stored ?? null });
+    }
+    expect(state.queue[0].notes).toContain(`limit unchanged (${limit} products)`);
   });
 
-  it('shop already over its limit: no negative carry-over, can add the new plan limit', async () => {
+  it('a later change to a different plan uses the earlier carried-over limit', async () => {
+    const { service, state } = setup({ sub: { planId: 'std', endDate: inDays(12), productLimit: 65 }, products: 40 });
+    const res = await assign(service, 'pro');
+    // 25 slots left + 50 new = 75 more on top of 40 listed
+    expect(res.data).toMatchObject({ carriedOverProducts: 25, productLimit: 115, limitUnchanged: false });
+    expect(state.sub.productLimit).toBe(115);
+  });
+
+  it('shop over its limit renewing the same active plan: limit unchanged, still cannot add', async () => {
+    const { service } = setup({ sub: { planId: 'std', endDate: inDays(5) }, products: 18 });
+    expect((await assign(service, 'std')).data).toMatchObject({ productLimit: 10, limitUnchanged: true });
+    await expect(service.checkProductLimit('shop-1')).rejects.toThrow(ForbiddenException);
+  });
+
+  it('shop over its limit, different plan: no negative carry-over, can add the new plan limit', async () => {
     const { service, state } = setup({ sub: { planId: 'std', endDate: inDays(5) }, products: 18 });
     const res = await assign(service, 'pro');
     expect(res.data).toMatchObject({ carriedOverProducts: 0, productLimit: 68 });
